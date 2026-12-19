@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+ <defs>
+  <linearGradient id="ocean" x1=".1" x2=".8" y1="0" y2="1">
+   <stop stop-color="#66d7ff"/><stop offset=".48" stop-color="#2181fa"/><stop offset="1" stop-color="#2540da"/>
+  </linearGradient>
+  <linearGradient id="line" x2=".6" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#cffbff"/></linearGradient>
+  <path id="base" d="M512 100C704 100 791 98 860 166S924 320 924 512 928 790 860 858 704 924 512 924 233 927 165 858 100 704 100 512 97 234 165 166 320 100 512 100Z"/>
+  <filter id="shadow" x="-.3" y="-.3" width="1.6" height="1.6"><feGaussianBlur stdDeviation="18"/></filter>
+  <path id="spark" d="M679 205Q696 327 810 341Q695 358 679 479Q664 358 547 341Q663 327 679 205Z"/>
+ </defs>
+ <use href="#base" fill="#051542" opacity=".23" transform="translate(0 25)" filter="url(#shadow)"/>
+ <use href="#base" fill="url(#ocean)" stroke="#bbbbff" stroke-opacity=".4" stroke-width="4"/>
+ <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="82">
+  <path d="M308 379L472 537 308 693M551 692H737" stroke="#1425b7" opacity=".3" filter="url(#shadow)" transform="translate(0 16)"/>
+  <path d="M308 379L472 537 308 693M551 692H737" stroke="url(#line)"/>
+ </g>
+ <use href="#spark" fill="white"/>
+</svg>
