@@ -98,6 +98,26 @@ impl Identity {
 
     fn tool(&self) -> Option<&'static str> {
         let path = Path::new(&self.executable);
+        // Attribution only. Standalone macOS editors often ship Electron.
+        // Never infer a harness from the command line of a shared interpreter.
+        for app in [
+            "Windsurf",
+            "Antigravity",
+            "Kiro",
+            "TRAE",
+            "Zed",
+            "CodeBuddy",
+            "Qoder",
+            "Goose",
+        ] {
+            if (matches!(self.name(), "Electron" | "zed" | "goose") || self.name() == app)
+                && path
+                    .parent()?
+                    .ends_with(format!("{app}.app/Contents/MacOS"))
+            {
+                return Some(app);
+            }
+        }
         match self.name() {
             "Codex" if path.ends_with("Codex.app/Contents/MacOS/Codex") => Some("Codex"),
             "Cursor" if path.ends_with("Cursor.app/Contents/MacOS/Cursor") => Some("Cursor"),
@@ -115,6 +135,16 @@ impl Identity {
                 Some("Claude Code")
             }
             "opencode" => Some("OpenCode"),
+            "copilot" => Some("GitHub Copilot CLI"),
+            "droid" => Some("Droid"),
+            "auggie" => Some("Auggie"),
+            "openhands" => Some("OpenHands"),
+            "openclaw" => Some("OpenClaw"),
+            "cline" => Some("Cline"),
+            "goose" if self.executable.contains("/.local/bin/") => Some("Goose"),
+            "aider" => Some("Aider"),
+            "kimi" => Some("Kimi CLI"),
+            "qwen" => Some("Qwen Code"),
             "gemini" if self.executable.contains("/gemini-cli/") => Some("Gemini CLI"),
             _ => None,
         }
@@ -302,7 +332,10 @@ impl Tree {
     fn stoppable(&self, tool: &str, chain: &[&Identity]) -> Option<Proof> {
         let protected = self.protected.as_ref()?;
         let child = chain.first()?;
-        if chain.len() < 2
+        if !matches!(
+            tool,
+            "Codex" | "Claude Code" | "Cursor" | "OpenCode" | "Gemini CLI"
+        ) || chain.len() < 2
             || protected.contains(&child.pid)
             || !child.helper(tool)
             || !chain.last()?.recognized_installation()

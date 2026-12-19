@@ -81,12 +81,65 @@ impl Engine {
     pub fn settings(&self) -> Result<Settings> {
         self.store.settings()
     }
+    pub fn memories(&self) -> Result<crate::memories::Report> {
+        crate::memories::inspect(&self.home)
+    }
+    pub fn preview_memory(&self, id: &str) -> Result<crate::memories::Preview> {
+        crate::memories::preview(&self.home, id)
+    }
+    pub fn mcp_inventory(&self) -> Result<crate::connections::Report> {
+        crate::connections::inspect(&self.home)
+    }
+    // A held, empty file represents an initialized AfterRun stdio session.
+    // Keeping bounded, reusable slots avoids stale PID records on abrupt exit.
+    fn mcp_slots(&self, claim: bool) -> Result<(usize, Option<File>)> {
+        let mut count = 0;
+        for n in 0..64 {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .truncate(false)
+                .create(claim)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK)
+                .open(self.data.join(format!("mcp-{n}.lock")));
+            let f = match file {
+                Err(e) if !claim && e.kind() == std::io::ErrorKind::NotFound => continue,
+                result => result?,
+            };
+            let meta = f.metadata()?;
+            ensure!(
+                meta.is_file()
+                    && meta.len() == 0
+                    && meta.nlink() == 1
+                    && meta.uid() == unsafe { libc::geteuid() }
+                    && meta.mode() & 0o077 == 0,
+                "Invalid local MCP session slot"
+            );
+            match f.try_lock() {
+                Ok(()) if claim => return Ok((count, Some(f))),
+                Ok(()) => (),
+                Err(std::fs::TryLockError::WouldBlock) => count += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok((count, None))
+    }
+    pub fn register_mcp(&self) -> Result<File> {
+        self.mcp_slots(true)?
+            .1
+            .context("No available MCP session slot")
+    }
+    pub fn mcp_sessions(&self) -> Result<usize> {
+        Ok(self.mcp_slots(false)?.0)
+    }
     pub fn advice_preview(&self, focus: &str) -> Result<crate::advice::Preview> {
         let latest = self.store.latest()?.context("请先扫描 · Scan first")?;
         crate::advice::preview(&latest, &self.store.points()?, &self.settings()?, focus)
     }
     pub fn state(&self) -> Result<Snapshot> {
         Ok(Snapshot {
+            runs: self.store.runs()?,
             home: self.home.to_string_lossy().into_owned(),
             settings: self.settings()?,
             latest: self.store.latest()?,
@@ -102,8 +155,8 @@ impl Engine {
         self.store.record(&scan)?;
         Ok(scan)
     }
-    pub fn configure(&mut self, cfg: &Settings) -> Result<()> {
-        let prev = self.settings()?;
+    fn validate_settings(cfg: &Settings) -> Result<()> {
+        crate::custom::validate(&cfg.harness_roots)?;
         ensure!(
             matches!(cfg.theme.as_str(), "system" | "light" | "dark")
                 && matches!(cfg.language.as_str(), "zh" | "en"),
@@ -112,11 +165,71 @@ impl Engine {
         ensure!(
             matches!(cfg.cadence.as_str(), "manual" | "daily" | "weekly")
                 && (1..=365).contains(&cfg.retention_days)
+                && cfg.schedule_hour < 24
+                && cfg.schedule_minute < 60
+                && (1..=7).contains(&cfg.schedule_weekday)
+                && (cfg.cadence != "manual" || !cfg.background_schedule)
                 && cfg.tool_budget_gb <= 100000
-                && cfg.low_space_gb <= 100000,
+                && cfg.low_space_gb <= 100000
+                && cfg.protected_groups.len() <= 5000
+                && cfg.protected_groups.iter().all(|id| !id.is_empty()
+                    && id.len() <= 128
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
+                && cfg.protected_groups.iter().collect::<HashSet<_>>().len()
+                    == cfg.protected_groups.len(),
             "Settings out of range"
         );
+        Ok(())
+    }
+    pub fn protect(&mut self, scan_id: &str, group: &str) -> Result<()> {
+        let latest = self.store.latest()?.context("请先扫描 · Scan first")?;
+        ensure!(
+            latest.id == scan_id
+                && latest
+                    .groups
+                    .iter()
+                    .any(|g| g.id == group && g.kind != "readonly"),
+            "扫描结果已更新，请重新核对分组 · Review the current scan first"
+        );
+        let mut cfg = self.settings()?;
+        if !cfg.protected_groups.iter().any(|id| id == group) {
+            cfg.protected_groups.push(group.to_owned());
+            self.configure(&cfg)?;
+        }
+        Ok(())
+    }
+    pub fn track(&mut self, id: &str, folder: Option<String>) -> Result<()> {
+        let mut cfg = self.settings()?;
+        if let Some(folder) = folder {
+            ensure!(
+                !cfg.harness_roots.contains_key(id),
+                "名称已在使用 · ID already in use"
+            );
+            let relative = folder.strip_prefix("~/").unwrap_or(&folder).to_owned();
+            cfg.harness_roots.insert(id.to_owned(), relative);
+        } else {
+            ensure!(
+                cfg.harness_roots.remove(id).is_some(),
+                "没有这条记录 · No such custom harness"
+            );
+        }
+        self.configure(&cfg)
+    }
+    pub fn configure(&mut self, cfg: &Settings) -> Result<()> {
+        Self::validate_settings(cfg)?;
+        let prev = self.settings()?;
+        if prev.harness_roots != cfg.harness_roots {
+            for (id, path) in &cfg.harness_roots {
+                if prev.harness_roots.get(id) != Some(path) {
+                    crate::custom::check_dir(&self.home, path)?;
+                }
+            }
+        }
         let changed = prev.retention_days != cfg.retention_days
+            || prev.harness_roots != cfg.harness_roots
+            || prev.protected_groups != cfg.protected_groups
             || prev.logs != cfg.logs
             || prev.dev_cache != cfg.dev_cache
             || prev.browser_cache != cfg.browser_cache
@@ -143,8 +256,22 @@ impl Engine {
     pub fn tasks(&self) -> Result<Vec<Task>> {
         tasks::tasks(&self.data)
     }
+    pub fn archives(&self) -> Result<Vec<tasks::Archive>> {
+        tasks::archives(&self.data)
+    }
+    pub fn archive_details(&self, id: &str) -> Result<Vec<tasks::ArchiveItem>> {
+        tasks::archive_details(&self.data, id)
+    }
     pub fn history(&self) -> Result<Vec<Receipt>> {
         cleanup::history(&self.data)
+    }
+    pub fn model_trash_preview(&self, path: &str) -> Result<crate::model_trash::Preview> {
+        crate::model_trash::preview(&self.home, &self.data, &self.settings()?, path)
+    }
+    pub fn model_trash(&mut self, stamp: &str, confirm: bool) -> Result<Receipt> {
+        let receipt =
+            crate::model_trash::apply(&self.home, &self.data, &self.settings()?, stamp, confirm)?;
+        self.after_action(receipt)
     }
     pub fn clean(&mut self, scan_id: &str, ids: &[String]) -> Result<Receipt> {
         self.move_items(scan_id, ids, false)
@@ -173,6 +300,10 @@ impl Engine {
     }
     pub fn restore(&mut self, id: &str) -> Result<Receipt> {
         let receipt = cleanup::restore(&self.home, &self.data, id)?;
+        self.after_action(receipt)
+    }
+    pub fn restore_one(&mut self, id: &str, index: usize) -> Result<Receipt> {
+        let receipt = cleanup::restore_one(&self.home, &self.data, id, index)?;
         self.after_action(receipt)
     }
     fn after_action(&mut self, mut receipt: Receipt) -> Result<Receipt> {
@@ -216,7 +347,72 @@ impl Engine {
         );
         Ok(())
     }
+    // A trial and a due run must use exactly the same allow-list and
+    // recovery exclusions. No trial is persisted or used as a future plan.
+    fn automatic_ids(&self, scan: &Scan) -> Result<Vec<String>> {
+        let automated: HashSet<_> = scan
+            .groups
+            .iter()
+            .filter(|g| matches!(g.kind.as_str(), "log" | "task"))
+            .map(|g| g.id.as_str())
+            .collect();
+        let eligible: Vec<_> = scan
+            .candidates
+            .iter()
+            .filter(|file| automated.contains(file.group_id.as_str()))
+            .cloned()
+            .collect();
+        cleanup::automatic_selection(&self.data, &eligible)
+    }
+    pub fn schedule_preview(&self, cfg: &Settings) -> Result<crate::SchedulePreview> {
+        Self::validate_settings(cfg)?;
+        let scan = scan::scan(&self.home, &self.data, cfg)?;
+        let selected: HashSet<_> = self.automatic_ids(&scan)?.into_iter().collect();
+        let kinds: std::collections::HashMap<_, _> = scan
+            .groups
+            .iter()
+            .map(|g| (g.id.as_str(), g.kind.as_str()))
+            .collect();
+        let mut result = crate::SchedulePreview {
+            at: scan.at,
+            next_run: self.store.draft_next_run(cfg)?,
+            files: selected.len(),
+            bytes: 0,
+            logs: 0,
+            tasks: 0,
+            protected: cfg.protected_groups.len(),
+            warnings: scan.warnings,
+            skipped_restored: 0,
+            manual_bytes: 0,
+        };
+        for item in scan.candidates {
+            let kind = kinds.get(item.group_id.as_str()).copied();
+            if selected.contains(&item.id) {
+                result.bytes = result.bytes.saturating_add(item.bytes);
+                if kind == Some("log") {
+                    result.logs += 1;
+                } else {
+                    result.tasks += 1;
+                }
+            } else if matches!(kind, Some("log" | "task")) {
+                result.skipped_restored += 1;
+            } else if matches!(kind, Some("dev" | "browser")) {
+                result.manual_bytes = result.manual_bytes.saturating_add(item.bytes);
+            }
+        }
+        Ok(result)
+    }
     pub fn scheduled(&mut self) -> Result<Option<(Scan, Option<Receipt>)>> {
+        self.scheduled_from("cli")
+    }
+    pub fn scheduled_from(&mut self, source: &str) -> Result<Option<(Scan, Option<Receipt>)>> {
+        ensure!(
+            matches!(source, "desktop" | "background" | "cli"),
+            "Unknown schedule source"
+        );
+        if source == "background" && !self.settings()?.background_schedule {
+            return Ok(None);
+        }
         if self
             .store
             .next_run()?
@@ -225,23 +421,15 @@ impl Engine {
             return Ok(None);
         }
         let cfg = self.settings()?;
-        self.store.begin_attempt()?;
+        let id = self.store.begin_attempt(source)?;
+        let result = self.perform_due(&cfg);
+        self.store.finish_attempt(id, result.as_ref().ok())?;
+        result.map(Some)
+    }
+    fn perform_due(&mut self, cfg: &Settings) -> Result<(Scan, Option<Receipt>)> {
         let scan = self.scan()?;
         let ids = if cfg.automatic && scan.warnings.is_empty() {
-            // Adding a new manual cleaner must never widen an existing schedule.
-            let automated: HashSet<_> = scan
-                .groups
-                .iter()
-                .filter(|g| matches!(g.kind.as_str(), "log" | "task"))
-                .map(|g| g.id.as_str())
-                .collect();
-            let eligible: Vec<_> = scan
-                .candidates
-                .iter()
-                .filter(|file| automated.contains(file.group_id.as_str()))
-                .cloned()
-                .collect();
-            cleanup::automatic_selection(&self.data, &eligible)?
+            self.automatic_ids(&scan)?
         } else {
             Vec::new()
         };
@@ -256,7 +444,12 @@ impl Engine {
         } else {
             None
         };
-        self.store.finish_attempt()?;
-        Ok(Some((scan, receipt)))
+        Ok((scan, receipt))
+    }
+
+    /// Complete the newly created task after the wrapper has released its
+    /// original lock and waited for its foreground process to exit.
+    pub fn finish_wrap(&self, id: &str, outcome: tasks::WrapOutcome) -> Result<()> {
+        tasks::wrapped_finish(&self.data, id, outcome)
     }
 }

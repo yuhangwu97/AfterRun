@@ -44,3 +44,8 @@ security find-generic-password -s AfterRun-DeepSeek -w |
 ```
 
 Other focus values are `growth` and `schedule`. The stamp guards against a changed report or destination. It is neither a password nor permission to reuse a confirmation. Each confirmed CLI invocation makes a separate request. For cleanup recommendations only eligible tool names and byte counts accompany the fixed prompt. AfterRun extracts up to three matching tool names in order and fills in amounts and guidance locally. Growth requires complete scans on two different days within a week. Only tools present on both dates that grew are included, with amounts and elapsed hours. Schedule advice uses disk and batch totals, scan coverage, retention and the alert threshold without a tool list. Growth and schedule replies are unverified plain text. The desktop retains the last result in memory until cleared or the app quits. Neither client writes answers to disk. Your terminal, local server or cloud service may retain data. No response is passed to a shell or a cleanup operation.
+
+
+See [Model costs](COSTS.md) for locally stored usage, provider category, model IDs and prices. Custom folder labels, imported daily reports, [coding context](CODING-INSIGHTS.md) previews and MCP declarations are excluded from requests.
+
+请求用量、服务类别、模型标识和单价的本机记录详见[模型成本](COSTS.md)。自定义目录标识、已导入日报、[编程分析](CODING-INSIGHTS.md)中的记忆预览和 MCP 配置不会发给模型。

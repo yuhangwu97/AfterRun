@@ -4,6 +4,7 @@ export interface DockerContainer {
   id: string; name: string; state: string
 }
 export interface DockerImage {
+  candidate: boolean
   id: string; tags: string[]; bytes: number; shared: number | null
   references: DockerContainer[]; reported: number | null; unreferenced: boolean
 }
@@ -12,6 +13,7 @@ export interface BuildCache {
   last_used: string | null; uses: number
 }
 export interface DockerReport {
+  engine: string
   at: number; context: string; api: string; layers_bytes: number | null
   images: DockerImage[]; unmatched: DockerContainer[]; running: number; other: number
   unreferenced: number; unique_estimate: number; cache: BuildCache[]

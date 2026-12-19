@@ -67,6 +67,7 @@ pub fn serve() -> Result<()> {
     let mut owned = HashSet::new();
     let mut stdin = io::stdin().lock();
     let mut initialized = false;
+    let mut session = None;
     loop {
         let mut line = Vec::new();
         if stdin
@@ -93,7 +94,13 @@ pub fn serve() -> Result<()> {
             )?;
             continue;
         }
-        let Some(id) = req.get("id") else { continue };
+        let Some(id) = req.get("id") else {
+            if initialized && session.is_none() && method == "notifications/initialized" {
+                // Observability is optional and cannot block a client's work.
+                session = Engine::open().and_then(|e| e.register_mcp()).ok();
+            }
+            continue;
+        };
         let body = match method {
             "initialize" => {
                 initialized = true;

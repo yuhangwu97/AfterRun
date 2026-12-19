@@ -3,7 +3,10 @@ import { computed, ref, shallowRef } from 'vue'
 import { Box, Boxes, CircleAlert, FolderSearch, HardDrive, Layers, LoaderCircle, LockKeyhole, RotateCw, ScanLine } from 'lucide-vue-next'
 import { bytes, shortPath, stamp, t } from './display'
 import { resources, type DockerReport, type ModelReport } from './resources'
-import { run, pending } from './store'
+import { run, pending, accept } from './store'
+import { api } from './api'
+import ModelTrash from './ModelTrash.vue'
+import DockerCleanup from './DockerCleanup.vue'
 
 type Tab = 'docker' | 'models'
 const page = ref<Tab>('docker')
@@ -29,12 +32,19 @@ function modelLabel(name: string) {
   return name
 }
 function selectTab(tab: Tab) {
+  if (pending.value || busy.value || revealing.value) return
   page.value = tab
   error.value = ''
 }
 async function load() {
   if (busy.value || pending.value) return
   await run('resources', loadTab)
+}
+async function modelChanged() {
+  await run('resources', async () => {
+    await loadTab()
+    accept(await api.state())
+  })
 }
 async function loadTab() {
   busy.value = true
@@ -77,12 +87,12 @@ const locate = computed(() => t('在访达中显示', 'Reveal in Finder'))
   <div class="scroll resources">
     <div class="section-title tabs">
       <div class="segments" :aria-label="t('资源类型','Resource type')" role="group">
-        <button :aria-pressed="page === 'docker'" :disabled="busy || !!revealing" @click="selectTab('docker')"><Boxes/> Docker</button>
-        <button :aria-pressed="page === 'models'" :disabled="busy || !!revealing" @click="selectTab('models')"><Layers/> {{ t('本地模型','Local models') }}</button>
+        <button :aria-pressed="page === 'docker'" :disabled="busy || !!revealing || !!pending" @click="selectTab('docker')"><Boxes/> Docker</button>
+        <button :aria-pressed="page === 'models'" :disabled="busy || !!revealing || !!pending" @click="selectTab('models')"><Layers/> {{ t('本地模型','Local models') }}</button>
       </div>
       <div class="actions">
         <small v-if="current">{{ stamp(current.at, true) }}</small>
-        <button v-if="current" :disabled="busy || !!revealing" @click="load">
+        <button v-if="current" :disabled="busy || !!revealing || !!pending" @click="load">
           <LoaderCircle v-if="busy" class="spin"/><RotateCw v-else/>{{ showAction }}
         </button>
       </div>
@@ -92,8 +102,8 @@ const locate = computed(() => t('在访达中显示', 'Reveal in Finder'))
       <span class="status-icon"><LoaderCircle v-if="busy" class="spin"/><Boxes v-else-if="page === 'docker'"/><HardDrive v-else/></span>
       <template v-if="!busy">
         <h2>{{ page === 'docker' ? t('核对镜像与构建缓存', 'Inspect images and build cache') : t('查找占空间的模型', 'Find large model files') }}</h2>
-        <p v-if="page === 'docker'">{{ t('通过当前本机 Docker 引擎核对所有容器，包括已经停止的容器。仅支持已识别的本机连接，绝不执行清理。', 'Check image references across all containers, including stopped ones. Only supported local Docker engines are read. No pruning.') }}</p>
-        <p v-else>{{ t('只读查看 Ollama、LM Studio 和 Hugging Face 默认目录的文件大小与共享关系。不会加载或删除权重。', 'Inspect file sizes and shared weights in default Ollama, LM Studio and Hugging Face directories. No models are loaded or deleted.') }}</p>
+        <p v-if="page === 'docker'">{{ t('扫描会核对当前本机引擎的所有容器，包括已停止的容器。只有符合条件的旧悬空镜像才可逐个核对回收。构建缓存只读。', 'Check all local containers, including stopped ones. Only eligible old dangling images can be reviewed for individual removal. Build cache is read-only.') }}</p>
+        <p v-else>{{ t('扫描默认目录的占用与共享关系。仅对独立的旧 LM Studio 权重提供回收预检，预检时会读取文件头。', 'Inspect usage and shared weights. Only independent older LM Studio files allow a separate check, which reads the file header.') }}</p>
         <button class="primary large" @click="load"><ScanLine/>{{ showAction }}</button>
       </template>
       <p v-else>{{ t('正在读取本机资源…','Reading local resources…') }}</p>
@@ -117,8 +127,8 @@ const locate = computed(() => t('在访达中显示', 'Reveal in Finder'))
       <div class="section-title">
         <h2>{{ t('镜像','Images') }} <small>({{ docker.images.length }})</small></h2>
         <div class="segments" role="group" :aria-label="t('容器引用','References')">
-          <button :aria-pressed="filter==='all'" @click="filter='all'">{{ t('全部','All') }}</button>
-          <button :aria-pressed="filter==='unused'" @click="filter='unused'">{{ t('无容器引用','Unreferenced') }} {{ docker.unreferenced }}</button>
+          <button :disabled="!!pending" :aria-pressed="filter==='all'" @click="filter='all'">{{ t('全部','All') }}</button>
+          <button :disabled="!!pending" :aria-pressed="filter==='unused'" @click="filter='unused'">{{ t('无容器引用','Unreferenced') }} {{ docker.unreferenced }}</button>
         </div>
       </div>
       <div v-if="!images.length" class="panel row caption">{{ t('没有符合条件的镜像。','No matching images.') }}</div>
@@ -143,6 +153,7 @@ const locate = computed(() => t('在访达中显示', 'Reveal in Finder'))
             <div v-for="c in image.references" :key="c.id" class="inline">
               <Box :size="14"/><span class="grow truncate">{{ c.name || shortId(c.id) }}</span><code>{{ shortId(c.id) }}</code><span class="tag">{{ c.state }}</span>
             </div>
+            <DockerCleanup :image="image" :report="docker" @changed="load"/>
           </div>
         </details>
       </div>
@@ -169,11 +180,11 @@ const locate = computed(() => t('在访达中显示', 'Reveal in Finder'))
         <div><small>{{ t('已识别共享空间','Known shared data') }}</small><strong>{{ bytes(models.shared_bytes) }}</strong></div>
         <div><small>{{ t('实际文件','Distinct files') }}</small><strong>{{ models.files.toLocaleString() }}</strong></div>
       </div>
-      <p class="caption"><LockKeyhole :size="13"/> {{ t('仅扫描默认目录。每个模型都包含它引用的共享文件，总量按文件身份去重。移除模型请使用原应用。', 'Default locations only. Model rows include shared files. Totals count each file once. Use the source app to remove models.') }}</p>
+      <p class="caption"><LockKeyhole :size="13"/> {{ t('总量按文件身份去重。共享权重请用原应用管理。独立旧 GGUF 可展开预检，移入废纸篓后可从整理记录恢复。', 'Totals count shared files once. Manage shared weights in their source app. Eligible old GGUF files can be reviewed individually and restored from History.') }}</p>
       <div v-if="models.skipped || models.missing" class="banner warning"><CircleAlert :size="16"/><span>{{ t('跳过或无法解析','Skipped or unreadable') }} {{ models.skipped }} · {{ t('未找到的权重引用','Missing blob references') }} {{ models.missing }}</span></div>
       <div class="section-title">
         <h2>{{ t('模型与文件组','Models and file groups') }} <small>({{ rows.length }})</small></h2>
-        <select v-if="providers.length>1" v-model="provider" :aria-label="t('模型来源','Model source')" @change="modelCount=30">
+        <select v-if="providers.length>1" v-model="provider" :disabled="!!pending" :aria-label="t('模型来源','Model source')" @change="modelCount=30">
           <option value="">{{ t('全部来源','All sources') }}</option>
           <option v-for="p in providers" :key="p" :value="p">{{ p }}</option>
         </select>
@@ -197,14 +208,15 @@ const locate = computed(() => t('在访达中显示', 'Reveal in Finder'))
           <div class="detail">
             <div class="inline">
               <div class="path grow">{{ shortPath(m.path) }}</div>
-              <button :disabled="busy || !!revealing" @click="reveal(m.path)"><LoaderCircle v-if="revealing===m.path" class="spin"/><FolderSearch v-else/>{{ locate }}</button>
+              <button :disabled="busy || !!revealing || !!pending" @click="reveal(m.path)"><LoaderCircle v-if="revealing===m.path" class="spin"/><FolderSearch v-else/>{{ locate }}</button>
             </div>
+            <ModelTrash :model="m" :report="models" @changed="modelChanged"/>
             <p>{{ t('占用最大的文件','Largest files') }} · {{ m.largest.length }} / {{ m.files }}</p>
             <div v-for="w in m.largest" :key="w.path" class="inline">
               <span class="grow path truncate" :title="shortPath(w.path)">{{ w.path.split('/').pop() }}</span>
               <span class="tag" v-if="w.shared">{{ t('共享','Shared') }}</span>
               <b :title="t('逻辑大小 ','Logical size ') + bytes(w.logical)">{{ bytes(w.bytes) }}</b>
-              <button class="icon" :aria-label="locate+' '+shortPath(w.path)" :title="locate" :disabled="busy || !!revealing" @click="reveal(w.path)">
+              <button class="icon" :aria-label="locate+' '+shortPath(w.path)" :title="locate" :disabled="busy || !!revealing || !!pending" @click="reveal(w.path)">
                 <LoaderCircle v-if="revealing===w.path" class="spin"/><FolderSearch v-else/>
               </button>
             </div>

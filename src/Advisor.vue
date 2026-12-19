@@ -5,7 +5,7 @@ import { ArrowRight, ShieldCheck, Sparkles, LoaderCircle, ScanLine } from 'lucid
 import { ask, answer, pending, run, scan, snapshot, rescan, lastAdvice } from './store'
 import { bytes, stamp as displayTime, t, toolName } from './display'
 
-defineEmits<{storage: []; settings: []}>()
+defineEmits<{storage: []; settings: []; costs: []; reviewTool: [tool:string]}>()
 type Preview = { stamp: string; message: string }
 const focus = ref('space')
 const provider = ref('local')
@@ -57,6 +57,8 @@ const ranked = computed(() => {
 })
 const eligible = computed(() => ranked.value.reduce((n,g) => n + g.eligible, 0))
 const greatest = computed(() => ranked.value[0])
+const priorities = computed(() => ranked.value.filter(g => g.eligible > 0)
+  .sort((a,b) => b.eligible-a.eligible).slice(0,3))
 const auto = computed(() => snapshot.value!.settings.automatic)
 watch(provider, value => { model.value = value === 'deepseek' ? 'deepseek-flash' : ''; key.value = '' })
 watch(endpoint, () => { key.value = '' })
@@ -87,7 +89,8 @@ async function send() {
     title: t('将这份汇总发给模型？', 'Send this summary to the model?'),
     description: selected + ' · ' + destination + '\n' + (local.value
       ? t('仅请求指定本机端口。请确认该服务不会将请求继续外发。', 'The request goes to this loopback service. Check its own sharing policy.')
-      : t('该服务会收到汇总数据和用于鉴权的密钥，可能计费。密钥不会保存。', 'The provider receives the summary and authentication key. Charges may apply. The key is not saved.')),
+      : t('该服务会收到汇总数据和用于鉴权的密钥，可能计费。密钥不会保存。', 'The provider receives the summary and authentication key. Charges may apply. The key is not saved.')) +
+      t('\n本机记录服务类别、模型 ID 和用量，可在模型成本中清除。','\nService type, model ID and usage are saved locally. Clear them in Model costs.'),
     confirm: t('仅发送这次', 'Send once'),
   })
   confirming = false
@@ -126,10 +129,16 @@ async function send() {
           <button class="link" @click="$emit('settings')">{{ t('调整偏好','Settings') }}</button></div>
       </div>
       <p v-if="scan.warnings.length" class="warning">{{ t('本次扫描有警告，占用可能不完整。','This scan has warnings. Some usage may be missing.') }}</p>
+      <div v-if="priorities.length" class="local-links inline">
+        <small>{{ t('按可整理容量核对','Review by eligible size') }}</small>
+        <button v-for="tool in priorities" :key="tool.tool" class="link" :disabled="!!pending" @click="$emit('reviewTool', tool.tool)">
+          {{ toolName(tool.tool) }} · {{ bytes(tool.eligible) }}<ArrowRight/>
+        </button>
+      </div>
     </div>
     <div class="section-title">
       <h2 class="inline"><Sparkles :size="16"/>{{ t('让大模型分析', 'Ask a language model') }}</h2>
-      <small>{{ t('仅在确认后发送一次','One request per confirmation') }}</small>
+      <button type="button" class="link" @click="$emit('costs')">{{ t('模型成本','Model costs') }}<ArrowRight/></button>
     </div>
     <form @submit.prevent="review" class="panel form">
       <fieldset :disabled="!!pending">
@@ -185,6 +194,7 @@ async function send() {
 <style scoped>
 .local-report, .review, .form { padding: 15px 18px }
 .local-report { background: var(--muted) }
+.local-links { flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 6px; gap: 4px 10px }
 .meters { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 12px }
 .meters strong { display: block; font-size: 19px; margin: 3px 0; overflow-wrap: anywhere }
 .meters button { padding: 0; min-height: 18px }

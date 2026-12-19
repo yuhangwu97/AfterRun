@@ -8,6 +8,8 @@ export const pending = ref('')
 export const error = ref('')
 export const notice = ref('')
 export const dirty = ref(false)
+// A link from Trends or AI insights can narrow the next view, never select files.
+export const reviewTarget = ref('')
 // The last response survives navigation but never enters the persistent snapshot.
 export const lastAdvice = shallowRef<{scanId: string; at: number; model: string; text: string}>()
 let timeout = 0
@@ -105,9 +107,14 @@ export function useSnapshotSync() {
     // A Mac can wake with the same webview still focused. A delayed tick
     // detects that case without polling the database while the app is idle.
     let previous = Date.now()
+    let dueCheckedAt = 0
     clock = window.setInterval(() => {
       const now = Date.now()
-      if (now - previous > 45_000) foreground()
+      // A separate LaunchAgent can finish first without sending webview events.
+      const due = (snapshot.value?.next_run ?? 0) * 1000
+      const checkDue = due > 0 && now >= due && !document.hidden && now - dueCheckedAt >= 60_000
+      if (checkDue) dueCheckedAt = now
+      if (now - previous > 45_000 || checkDue) foreground()
       previous = now
     }, 20_000)
   })

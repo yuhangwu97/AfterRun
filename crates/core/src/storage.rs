@@ -1,8 +1,8 @@
 //! One replaceable inventory, a rolling calendar of aggregate byte counts,
 //! and a local-time schedule shared by the menu bar and command line.
-use crate::{Point, Scan, Settings};
+use crate::{Point, Scan, ScheduleRun, Settings};
 use anyhow::{bail, ensure, Context, Result};
-use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Weekday};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::{
     fs::OpenOptions,
@@ -74,13 +74,16 @@ pub(crate) fn database(data: &Path, name: &str) -> Result<Connection> {
     Ok(conn)
 }
 
-// Civil dates keep 09:00 local even when a timezone or UTC offset changes.
-// Use only the first occurrence on a repeated clock hour. In a clock gap,
-// pick the next representable hour instead.
-fn due(day: NaiveDate) -> Result<i64> {
-    for hour in 9..=23 {
+// Store a civil date so a timezone change retains the requested wall time.
+// Use the first occurrence of a repeated minute. For a skipped minute,
+// advance to the first available minute in that day.
+fn due(day: NaiveDate, cfg: &Settings) -> Result<i64> {
+    if cfg.schedule_hour >= 24 || cfg.schedule_minute >= 60 {
+        bail!("Invalid schedule time")
+    }
+    for minute in cfg.schedule_hour * 60 + cfg.schedule_minute..1440 {
         if let Some(at) = day
-            .and_hms_opt(hour, 0, 0)
+            .and_hms_opt(minute / 60, minute % 60, 0)
             .and_then(|time| time.and_local_timezone(Local).earliest())
         {
             return Ok(at.timestamp());
@@ -89,15 +92,24 @@ fn due(day: NaiveDate) -> Result<i64> {
     bail!("Cannot resolve local schedule date {day}")
 }
 
-fn next_day(cadence: &str, now: DateTime<Local>) -> Result<Option<String>> {
-    match cadence {
+fn timing_changed(a: &Settings, b: &Settings) -> bool {
+    a.cadence != b.cadence
+        || a.schedule_hour != b.schedule_hour
+        || a.schedule_minute != b.schedule_minute
+        || (a.cadence == "weekly" && a.schedule_weekday != b.schedule_weekday)
+}
+
+fn next_day(cfg: &Settings, now: DateTime<Local>) -> Result<Option<String>> {
+    match cfg.cadence.as_str() {
         "manual" => return Ok(None),
-        "daily" | "weekly" => {}
+        "daily" | "weekly" if (1..=7).contains(&cfg.schedule_weekday) => {}
         _ => bail!("Invalid schedule"),
     }
     let mut day = now.date_naive();
     loop {
-        if (cadence == "daily" || day.weekday() == Weekday::Mon) && due(day)? > now.timestamp() {
+        if (cfg.cadence == "daily" || day.weekday().number_from_monday() == cfg.schedule_weekday)
+            && due(day, cfg)? > now.timestamp()
+        {
             return Ok(Some(day.to_string()));
         }
         day = day.succ_opt().context("Invalid date")?;
@@ -159,7 +171,7 @@ impl Store {
                      CREATE TABLE inventory(id INTEGER PRIMARY KEY CHECK(id=1),
                                             payload TEXT NOT NULL);
                      CREATE TABLE daily(day TEXT PRIMARY KEY, payload TEXT NOT NULL);
-                     PRAGMA user_version=2;",
+                     PRAGMA user_version=3;",
                 )?;
                 tx.execute(
                     "INSERT INTO preferences(id, payload) VALUES(1, ?1)",
@@ -172,15 +184,22 @@ impl Store {
                 // Preserve history, tasks and preferences. A v1 executable
                 // must not act on this profile with its former policy.
                 let tx = db.transaction()?;
-                tx.execute_batch("DELETE FROM inventory; PRAGMA user_version=2;")?;
+                tx.execute_batch("DELETE FROM inventory; PRAGMA user_version=3;")?;
                 tx.commit()?;
             }
-            2 => {}
+            // A v2 profile stays readable by the prior app until the first
+            // settings write. Never let old binaries ignore a protection.
+            2 | 3 => {}
             _ => bail!("This database requires a newer AfterRun version"),
         }
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS schedule_attempt(
                 id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS schedule_runs(
+                id INTEGER PRIMARY KEY, at INTEGER NOT NULL, source TEXT NOT NULL,
+                state TEXT NOT NULL, files INTEGER NOT NULL DEFAULT 0, eligible INTEGER NOT NULL DEFAULT 0,
+                moved INTEGER NOT NULL DEFAULT 0, warnings INTEGER NOT NULL DEFAULT 0
              );",
         )?;
         // Expire old aggregates even if the app has not scanned in months.
@@ -218,7 +237,8 @@ impl Store {
 
     pub fn next_run(&self) -> Result<Option<i64>> {
         // A stale date alone never authorizes an automatic operation.
-        match self.settings()?.cadence.as_str() {
+        let cfg = self.settings()?;
+        match cfg.cadence.as_str() {
             "manual" => return Ok(None),
             "daily" | "weekly" => {}
             _ => bail!("Invalid schedule"),
@@ -228,20 +248,31 @@ impl Store {
                 .query_row("SELECT next_day FROM preferences WHERE id=1", [], |r| {
                     r.get(0)
                 })?;
-        day.map(|s| due(s.parse()?)).transpose()
+        day.map(|s| due(s.parse()?, &cfg)).transpose()
+    }
+
+    pub(crate) fn draft_next_run(&self, cfg: &Settings) -> Result<Option<i64>> {
+        if !timing_changed(&self.settings()?, cfg) {
+            self.next_run()
+        } else {
+            next_day(cfg, Local::now())?
+                .map(|s| due(s.parse()?, cfg))
+                .transpose()
+        }
     }
 
     pub fn configure(&mut self, cfg: &Settings, replacement: Option<&Scan>) -> Result<()> {
         let previous = self.settings()?;
         let tx = self.0.transaction()?;
+        tx.execute_batch("PRAGMA user_version=3;")?;
         tx.execute(
             "UPDATE preferences SET payload=?1 WHERE id=1",
             [serde_json::to_string(cfg)?],
         )?;
-        if previous.cadence != cfg.cadence {
+        if timing_changed(&previous, cfg) {
             tx.execute(
                 "UPDATE preferences SET next_day=?1 WHERE id=1",
-                [next_day(&cfg.cadence, Local::now())?],
+                [next_day(cfg, Local::now())?],
             )?;
             tx.execute("DELETE FROM schedule_attempt", [])?;
         }
@@ -288,12 +319,36 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn begin_attempt(&self) -> Result<()> {
-        self.0.execute(
-            "INSERT OR IGNORE INTO schedule_attempt(id,started) VALUES(1,?1)",
-            [Local::now().timestamp()],
+    pub fn runs(&self) -> Result<Vec<ScheduleRun>> {
+        let mut stmt = self.0.prepare("SELECT at,source,state,files,eligible,moved,warnings FROM schedule_runs ORDER BY id DESC LIMIT 90")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ScheduleRun {
+                at: r.get(0)?,
+                source: r.get(1)?,
+                state: r.get(2)?,
+                files: r.get(3)?,
+                eligible: r.get(4)?,
+                moved: r.get(5)?,
+                warnings: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+    pub(crate) fn begin_attempt(&mut self, source: &str) -> Result<i64> {
+        let tx = self.0.transaction()?;
+        let now = Local::now().timestamp();
+        tx.execute(
+            "INSERT OR REPLACE INTO schedule_attempt(id,started) VALUES(1,?1)",
+            [now],
         )?;
-        Ok(())
+        tx.execute(
+            "INSERT INTO schedule_runs(at,source,state) VALUES(?1,?2,'interrupted')",
+            (now, source),
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute("DELETE FROM schedule_runs WHERE id <= ?1", [id - 90])?;
+        tx.commit()?;
+        Ok(id)
     }
 
     pub(crate) fn unfinished_attempt(&self) -> Result<Option<i64>> {
@@ -307,15 +362,41 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn finish_attempt(&self) -> Result<()> {
-        self.0.execute("DELETE FROM schedule_attempt", [])?;
+    pub(crate) fn finish_attempt(
+        &mut self,
+        id: i64,
+        outcome: Option<&(Scan, Option<crate::Receipt>)>,
+    ) -> Result<()> {
+        let tx = self.0.transaction()?;
+        let mut state = "failed";
+        let (mut files, mut eligible, mut moved, mut warnings) = (0, 0u64, 0u64, 0);
+        if let Some((scan, receipt)) = outcome {
+            files = scan.candidates.len();
+            eligible = scan
+                .candidates
+                .iter()
+                .fold(0u64, |n, f| n.saturating_add(f.bytes));
+            moved = receipt.as_ref().map_or(0, |r| r.moved);
+            warnings = scan.warnings.len() + receipt.as_ref().map_or(0, |r| r.errors.len());
+            state = if warnings > 0 {
+                "partial"
+            } else if moved > 0 {
+                "moved"
+            } else {
+                "scanned"
+            };
+        }
+        tx.execute("UPDATE schedule_runs SET state=?1,files=?2,eligible=?3,moved=?4,warnings=?5 WHERE id=?6",
+            (state,files,eligible,moved,warnings,id))?;
+        tx.execute("DELETE FROM schedule_attempt", [])?;
+        tx.commit()?;
         Ok(())
     }
 
     pub fn advance(&mut self) -> Result<()> {
         // Skip all intervening missed slots. Persist the next future slot
         // before any scheduled cleanup can move a file.
-        let future = next_day(&self.settings()?.cadence, Local::now())?;
+        let future = next_day(&self.settings()?, Local::now())?;
         self.0
             .execute("UPDATE preferences SET next_day=?1 WHERE id=1", [future])?;
         Ok(())

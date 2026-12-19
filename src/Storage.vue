@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
-import { ChevronRight, FolderOpen, LockKeyhole, Trash2, CircleAlert, ShieldCheck, Settings2, Sparkles } from 'lucide-vue-next'
-import { api, type Candidate } from './api'
-import { accept, announce, ask, pending, reveal, run, scan, snapshot } from './store'
+import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue'
+import { ChevronRight, FolderOpen, LockKeyhole, Trash2, CircleAlert, ShieldCheck, Settings2, Sparkles, ArrowRight, ScanLine, ShieldPlus } from 'lucide-vue-next'
+import { api, type Candidate, type Group } from './api'
+import { accept, announce, ask, pending, reveal, run, scan, snapshot, reviewTarget, rescan } from './store'
 import { bytes, categoryName, color, shortPath, stamp, t, toolName } from './display'
 import Welcome from './Welcome.vue'
 
-const emit = defineEmits<{ history: []; settings: []; advice: [] }>()
+const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: [] }>()
 const lane = ref('all')
 const lanes = computed(() => [
   ['all', t('全部','All')], ['ai', t('AI 工具','AI tools')], ['dev', t('开发缓存','Dev caches')],
@@ -18,14 +18,24 @@ const laneNote = computed(() => ({
   ai: t('会话、工作树和配置受保护。仅指定格式的旧诊断日志可以整理。','Only recognized old diagnostics qualify. Chats, worktrees and settings stay protected.'),
   task: t('只检查已登记且过期的临时文件。可在任务临时区撤回标记。','Only approved, expired temporary files qualify. Reopen a task to protect it.'),
 }[lane.value]))
-const filter = ref('')
+const filter = ref(reviewTarget.value)
+const query = ref('')
+const reviewLogs = ref(false)
+const now = ref(Date.now())
+let clock = 0
+onMounted(() => { clock = window.setInterval(() => { now.value = Date.now() }, 15000) })
+onUnmounted(() => window.clearInterval(clock))
+const expired = computed(() => !!scan.value && (now.value/1000 - scan.value.at > 3600 || now.value/1000 < scan.value.at - 30))
 const eligibleOnly = ref(false)
 const expanded = ref('')
 const limit = ref(50)
 const chosen = shallowRef(new Set<string>())
 const settings = computed(() => snapshot.value!.settings)
-const groups = computed(() => (scan.value?.groups ?? []).filter(g => lane.value === 'all'
-  || (lane.value === 'ai' ? ['log','readonly'].includes(g.kind) : g.kind === lane.value)))
+const kept = computed(() => new Set(settings.value.protected_groups))
+const groups = computed(() => (scan.value?.groups ?? []).filter(g => {
+  const bucket = g.tool === 'Playwright' ? 'browser' : ['log','readonly'].includes(g.kind) ? 'ai' : g.kind
+  return lane.value === 'all' || lane.value === bucket
+}))
 const groupIds = computed(() => new Set(groups.value.map(g => g.id)))
 const candidates = computed(() => (scan.value?.candidates ?? []).filter(f => groupIds.value.has(f.group_id)))
 const tools = computed(() => {
@@ -44,16 +54,23 @@ const index = computed(() => {
   }
   return map
 })
+const search = computed(() => query.value.trim().toLocaleLowerCase())
 const visible = computed(() => groups.value
   .filter(g => !filter.value || g.tool === filter.value)
+  .filter(g => !reviewLogs.value || g.kind === 'log')
   .map(g => {
-    const files = index.value.get(g.id) ?? []
-    return { ...g, filesToMove: files, available: sum(files), count: files.reduce((n,f) => n + Number(chosen.value.has(f.id)), 0) }
+    const groupMatch = !search.value || [g.tool, categoryName(g.category), shortPath(g.path)].join(' ').toLocaleLowerCase().includes(search.value)
+    const all = index.value.get(g.id) ?? []
+    const files = groupMatch ? all : all.filter(f => shortPath(f.path).toLocaleLowerCase().includes(search.value))
+    return { ...g, groupMatch, filesToMove: files, available: sum(files), count: files.reduce((n,f) => n + Number(chosen.value.has(f.id)), 0) }
   })
-  .filter(g => !eligibleOnly.value || g.filesToMove.length)
+  .filter(g => (!eligibleOnly.value && g.groupMatch) || g.filesToMove.length)
   .sort((a,b) => eligibleOnly.value ? b.available-a.available : b.bytes-a.bytes))
 const selectable = computed(() => visible.value.flatMap(g => g.filesToMove))
-const selected = computed(() => selectable.value.filter(f => chosen.value.has(f.id)))
+const selected = computed(() => (scan.value?.candidates ?? []).filter(f => chosen.value.has(f.id)))
+const selectedHere = computed(() => selectable.value.filter(f => chosen.value.has(f.id)).length)
+const hidden = computed(() => selected.value.length - selectedHere.value)
+const logs = computed(() => groups.value.filter(g => g.kind === 'log').flatMap(g => index.value.get(g.id) ?? []))
 const sum = (list: Candidate[]) => list.reduce((n,f) => n + f.bytes, 0)
 function toggle(files: Candidate[], checked: boolean) {
   const next = new Set(chosen.value)
@@ -67,22 +84,57 @@ function expand(id: string) {
   limit.value = 50
   expanded.value = expanded.value === id ? '' : id
 }
-watch([lane, () => scan.value?.id], () => { filter.value = ''; eligibleOnly.value = false })
-watch([lane, filter, () => scan.value?.id], () => {
-  chosen.value = new Set()
+function resetView() {
+  filter.value = ''
+  reviewLogs.value = false
+  eligibleOnly.value = false
+  query.value = ''
   expanded.value = ''
+}
+function review() {
+  resetView()
+  reviewLogs.value = logs.value.length > 0
+  eligibleOnly.value = true
+  expanded.value = visible.value[0]?.id ?? ''
+  limit.value = 50
+}
+watch(lane, resetView)
+watch([filter, query, eligibleOnly], () => { limit.value = 50 }, {flush: 'sync'})
+watch(() => scan.value?.id, (next, old) => {
+  if (old && next !== old && chosen.value.size && !['clean','protect'].includes(pending.value))
+    announce(t('扫描结果已更新，请重新勾选文件。','Scan changed. Select files again.'))
+  now.value = Date.now()
+  chosen.value = new Set()
+  resetView()
 })
+async function protect(group: Group) {
+  const id = scan.value?.id
+  if (!id || !await ask({
+    title: t('保护此分组？','Protect this group?'),
+    description: t('继续统计占用，手动和定期整理都将跳过这个分组。其他分组不受影响。保存后会刷新清单并清空本次勾选，可在偏好中解除。',
+      'Usage stays visible. Both manual and scheduled cleanup skip this group only. This refresh clears the selection. Remove protection in Settings.'),
+    files: [group.path], confirm: t('保护分组','Protect group'),
+  })) return
+  await run('protect', async () => {
+    accept(await api.protect(id,group.id))
+    announce(t('已保护 ','Protected ') + toolName(group.tool) + ' · ' + categoryName(group.category))
+  })
+}
 async function cleanup() {
   const id = scan.value?.id
   const files = selected.value
-  const caches = files.some(file => groups.value.some(group => group.id === file.group_id && ['dev','browser'].includes(group.kind)))
+  const selectedGroups = new Set(files.map(f => f.group_id))
+  const included = (scan.value?.groups ?? []).filter(g => selectedGroups.has(g.id))
+  const caches = included.some(g => ['dev','browser'].includes(g.kind))
+  const summary = [...new Set(included.map(g => toolName(g.tool)))].join(t('、',', '))
+  if (expired.value) return
   if (!id || !files.length || !await ask({
     title: t('移入废纸篓？', 'Move to Trash?'),
-    description: t(
+    description: summary + '\n' + (hidden.value ? t('包含当前筛选外的 ' + hidden.value + ' 项，请核对全部路径。\n', hidden.value + ' selections are outside this view. Review all paths.\n') : '') + t(
       '共 ' + files.length + ' 个文件，' + bytes(sum(files)) + '。移动后原路径不可用。废纸篓中的文件仍占用磁盘空间，清空后无法恢复。',
       files.length + ' file(s), ' + bytes(sum(files)) + '. Original paths will stop working. Files still use disk space in the Trash. Emptying it prevents recovery.'
     ) + (caches ? t('\n包含手动缓存。请先退出浏览器并结束构建。下次使用可能重新下载或编译。','\nIncludes caches. Quit browsers and stop builds first. Future runs may need to download or compile again.') : ''),
-    confirm: t('移入废纸篓','Move to Trash'), files: files.map(f => f.path),
+    confirm: t('移入废纸篓','Move to Trash'), files: files.map(f => f.path), caution: caches || hidden.value > 0,
   })) return
   if (await run('clean', async () => {
     const receipt = await api.clean(id, files.map(f => f.id))
@@ -115,10 +167,10 @@ async function cleanup() {
         {{ t('本批只展示部分可整理缓存，容量按当前批次计算。整理后重新扫描可查看下一批。','Only part of the eligible cache is shown. Eligible size covers this batch. Rescan after cleanup for more.') }}
       </p>
       <div v-if="tools.length" class="legend">
-        <button v-for="v in tools" :key="v.name" class="link" :aria-pressed="filter === v.name" @click="filter = filter === v.name ? '' : v.name">
+        <button v-for="v in tools" :key="v.name" class="link" :aria-pressed="filter === v.name" @click="reviewLogs = false; filter = filter === v.name ? '' : v.name">
           <i class="dot" :style="{background: color(v.name)}"/>{{ toolName(v.name) }}<small>{{ bytes(v.size) }}</small>
         </button>
-        <button v-if="filter" class="link reset" @click="filter = ''">{{ t('显示全部', 'Show all') }}</button>
+        <button v-if="filter" class="link reset" @click="resetView">{{ t('显示全部', 'Show all') }}</button>
       </div>
       <div v-if="low || over" class="alerts warning">
         <div v-if="low">{{ t('磁盘可用空间低于 ', 'Free disk space is below ') }}{{ settings.low_space_gb }} GB</div>
@@ -128,20 +180,42 @@ async function cleanup() {
         <summary><CircleAlert :size="14"/> {{ t('扫描提示', 'Scan notes') }} ({{ scan.warnings.length }})</summary>
         <div v-for="(warning,i) in scan.warnings" :key="i">{{ warning }}</div>
       </details>
-      <div class="section-title">
-        <div class="segments">
-          <button :aria-pressed="!eligibleOnly" @click="eligibleOnly = false">{{ t('全部目录', 'All folders') }}</button>
-          <button :aria-pressed="eligibleOnly" @click="eligibleOnly = true">{{ t('可整理文件', 'Eligible files') }}</button>
+      <div v-if="expired" class="brief inline">
+        <ScanLine class="warning" :size="19"/>
+        <div class="item-text"><strong>{{ t('这份清单已过期','This list has expired') }}</strong>
+          <small>{{ t('为防止误移，整理前需要重新扫描。','Rescan to verify the files before moving them.') }}</small>
         </div>
+        <button :disabled="!!pending" @click="rescan">{{ t('重新扫描','Rescan') }}</button>
+      </div>
+      <div v-else-if="lane === 'all' && !filter && !eligibleOnly && !search" class="brief inline">
+        <ShieldCheck class="good" :size="21"/>
+        <div class="item-text">
+          <strong v-if="logs.length">{{ t('先核对旧日志', 'Start with old logs') }} · {{ bytes(sum(logs)) }}</strong>
+          <strong v-else-if="candidates.length">{{ t('还有可手动核对的文件','Files ready for review') }} · {{ bytes(sum(candidates)) }}</strong>
+          <strong v-else>{{ t('当前规则下没有可整理文件','No eligible files under your rules') }}</strong>
+          <small v-if="logs.length">{{ t('旧日志可用于排查问题。确认无需留档后再勾选。','Keep logs needed for diagnostics. Select only what you no longer need.') }}</small>
+          <small v-else-if="candidates.length">{{ t('先核对用途。开发和浏览器缓存始终需要手动选择。','Review each file. Developer and browser caches always require manual selection.') }}</small>
+          <small v-else>{{ t('可检查下载目录里的大文件，或设置下次扫描。','Check Downloads for large files or schedule a scan.') }}</small>
+        </div>
+        <button v-if="candidates.length" @click="review">{{ t('查看清单','Review') }}<ArrowRight/></button>
+        <button v-else @click="low ? emit('analyzer') : emit('settings')">{{ low ? t('查大文件','Find large files') : t('定期扫描','Schedule') }}<ArrowRight/></button>
+      </div>
+      <div class="section-title controls">
+        <div class="segments">
+          <button :aria-pressed="!eligibleOnly" @click="eligibleOnly = false; reviewLogs = false">{{ t('全部目录', 'All folders') }}</button>
+          <button :aria-pressed="eligibleOnly" @click="eligibleOnly = true; reviewLogs = false">{{ t('可整理文件', 'Eligible files') }}</button>
+        </div>
+        <button v-if="reviewLogs" class="link" @click="reviewLogs = false">{{ t('仅旧日志 ×','Logs only ×') }}</button>
+        <input type="search" v-model="query" autocomplete="off" spellcheck="false" :placeholder="t('搜索工具、目录或候选文件','Find tool, folder or candidate')" :aria-label="t('搜索清单','Search list')"/>
         <button class="link" @click="emit('settings')"><Settings2/>{{ t('保留至少 ' + settings.retention_days + ' 天', 'Keep for ' + settings.retention_days + '+ days') }}</button>
       </div>
       <div v-if="visible.length" class="panel">
         <div class="list-head inline">
           <input type="checkbox" :disabled="!selectable.length" :aria-label="t('选择列表内全部可整理文件', 'Select eligible files in view')"
-            :checked="!!selectable.length && selected.length === selectable.length"
-            :indeterminate="selected.length > 0 && selected.length < selectable.length" @change="toggle(selectable, selected.length !== selectable.length)"/>
+            :checked="!!selectable.length && selectedHere === selectable.length"
+            :indeterminate="selectedHere > 0 && selectedHere < selectable.length" @change="toggle(selectable, selectedHere !== selectable.length)"/>
           <span class="grow">{{ t('工具与目录', 'Tool and folder') }}</span>
-          <span class="size">{{ t('可整理','Eligible') }}</span><span class="size">{{ t('总占用','Total') }}</span>
+          <span class="size">{{ search ? t('匹配可选','Matched') : t('可整理','Eligible') }}</span><span class="size">{{ t('总占用','Total') }}</span>
         </div>
         <div v-for="group in visible" :key="group.id" class="entry">
           <div class="group inline">
@@ -155,14 +229,19 @@ async function cleanup() {
                 <span class="path truncate" :title="shortPath(group.path)">{{ shortPath(group.path) }}</span>
               </span>
             </button>
-            <span class="size" :class="{ good: group.filesToMove.length }">{{ group.filesToMove.length ? bytes(group.available) : '—' }}</span>
+            <button v-if="kept.has(group.id)" class="link size" @click="emit('settings')"><ShieldCheck/>{{ t('已保护','Kept') }}</button>
+            <span v-else class="size" :class="{ good: group.filesToMove.length }">{{ group.filesToMove.length ? bytes(group.available) : '—' }}</span>
             <span class="size">{{ bytes(group.bytes) }}</span>
             <button class="icon" :title="t('在访达中显示', 'Show in Finder')" :disabled="!!pending" @click="reveal(group.path)"><FolderOpen/></button>
           </div>
           <div class="details" v-if="expanded === group.id">
-            <div class="path">{{ shortPath(group.path) }}</div>
+            <div class="inline">
+              <div class="path grow">{{ shortPath(group.path) }}</div>
+              <button v-if="group.kind !== 'readonly' && !kept.has(group.id)" :disabled="!!pending" @click="protect(group)"><ShieldPlus/>{{ t('保护此分组','Protect group') }}</button>
+            </div>
             <small>{{ group.files }} {{ t('个文件','files') }} ·
-              {{ group.kind === 'readonly' ? t('仅统计占用，文件受保护。','Read-only. Files are protected.')
+              {{ kept.has(group.id) ? t('手动和计划整理均跳过此分组。可在偏好中解除。','Excluded from all moves. Manage protection in Settings.')
+                : group.kind === 'readonly' ? t('仅统计占用，文件受保护。','Read-only. Files are protected.')
                 : group.filesToMove.length ? t('可整理 ' + group.filesToMove.length + ' 个文件','Eligible files · ' + group.filesToMove.length)
                 : t('没有符合当前整理条件的文件。', 'No files meet the current cleanup rules.') }}
             </small>
@@ -178,8 +257,9 @@ async function cleanup() {
       </div>
       <div v-else class="empty panel">
         <ShieldCheck :size="28"/>
-        <h2>{{ eligibleOnly ? t('暂无可整理文件', 'No eligible files') : t('没有发现受支持的目录', 'No supported folders found') }}</h2>
-        <p v-if="lane === 'dev'">{{ t('识别 npm、Cargo、Go、pip 与 Xcode 的默认缓存。','Looks for the default npm, Cargo, Go, pip and Xcode caches.') }}</p>
+        <h2>{{ search ? t('没有匹配项','No matches') : eligibleOnly ? t('暂无可整理文件', 'No eligible files') : t('没有发现受支持的目录', 'No supported folders found') }}</h2>
+        <button v-if="search || filter || reviewLogs" @click="resetView">{{ t('清除筛选','Clear filters') }}</button>
+        <p v-else-if="lane === 'dev'">{{ t('识别 npm、Cargo、Go、pip 与 Xcode 的默认缓存。','Looks for the default npm, Cargo, Go, pip and Xcode caches.') }}</p>
         <p v-else-if="lane === 'browser'">{{ t('识别 Chromium 和 Playwright 的已知本机缓存目录。','Looks for known Chromium and Playwright caches.') }}</p>
         <p v-else>{{ t('未满足规则的文件会保留在原处。', 'Files outside the current rules stay where they are.') }}</p>
       </div>
@@ -187,9 +267,11 @@ async function cleanup() {
     <footer class="action-bar">
       <div>
         <strong>{{ t('已选 ' + selected.length + ' 个文件','Selected ' + selected.length + ' file(s)') }} · {{ bytes(sum(selected)) }}</strong>
-        <small>{{ t('移动后仍占磁盘空间，清空废纸篓后才会释放。', 'Files still take up space until the Trash is emptied.') }}</small>
+        <small v-if="hidden" class="warning">{{ t('含其他筛选下的 ' + hidden + ' 项。请在下一步核对完整清单。',hidden + ' outside this view. Review the full list before moving.') }}</small>
+        <small v-else>{{ t('移动后仍占磁盘空间，清空废纸篓后才会释放。', 'Files still take up space until the Trash is emptied.') }}</small>
       </div>
-      <button class="primary large" :disabled="!selected.length || !!pending" @click="cleanup">
+      <button v-if="selected.length" class="link end" :disabled="!!pending" @click="chosen = new Set()">{{ t('清空选择','Clear') }}</button>
+      <button class="primary large" :disabled="!selected.length || !!pending || expired" @click="cleanup">
         <Trash2/>{{ pending === 'clean' ? t('正在整理…','Moving…') : t('核对并整理', 'Review cleanup') }}
       </button>
     </footer>
@@ -198,6 +280,11 @@ async function cleanup() {
 
 <style scoped>
 .lanes { flex-wrap: wrap; margin-bottom: 18px }
+.brief { padding: 11px 14px; gap: 12px; background: color-mix(in srgb, var(--green) 6%,var(--canvas)); border: 1px solid color-mix(in srgb, var(--green) 14%,var(--canvas)); border-radius: 12px; margin-top: 13px }
+.controls { flex-wrap: wrap; gap: 6px; margin-top: 16px }
+.controls input { min-width: 120px; max-width: 245px; flex: 1; font-size: 12px }
+.controls button:last-child { margin-left: auto }
+.controls .segments button { padding-inline: 9px }
 .note { margin: -6px 0 14px; font-size: 12px }
 .metrics { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 16px }
 .metrics strong { display: block; margin-top: 2px; font-size: clamp(22px,2.65vw,36px); letter-spacing: -.04em; white-space: nowrap }

@@ -1,6 +1,31 @@
 # AfterRun · Local release checks
 
-Observed on 19 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
+Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
+
+## 0.3.0 · Coding context, automation and recovery
+
+The disk image mounted read-only and reported version 0.3.0. The app passed a deep strict ad-hoc signature check. The extracted CLI matched the signed release executable, SHA-256 `c2ec248f7113db17561a8bef60afe7ededf47b1b2c93c088eee5ba8212057a9a`. DMG and CLI archive checksums matched the manifest. Rust formatting, release Clippy with warnings denied, TypeScript checking, web bundling and native linking completed. These are local observations, with no automated tests.
+
+| Manual action | Observation |
+| --- | --- |
+| Open an isolated 0.2.0 profile and preview policy changes | The existing inventory ID survived. The 14-day preview counted 20,971,520 bytes of logs, the 7-day version 24,117,248 bytes. The 23,068,672 manual-only bytes stayed separate. Saving Claude debug protection preserved its 12,582,912 bytes in the report and removed its candidates. The prior preview and old binary were rejected. |
+| Move two logs, recover only item 2 and try again | Item 1 remained recoverable. The repeated restore was refused. Recovering item 1 left zero pending. A later automatic preview skipped a restored log. |
+| Select Thursday at 14:35 with a seven-day retention override | The clock resolved to the next Thursday at 14:35 local time. Repeated CLI due checks on an overdue daily plan produced one attempt. |
+| Run the extracted app with `--run-due-only` in a separate profile | With background disabled, an overdue plan stayed untouched. With permission set in the sample database and automatic moves disabled, two successive invocations produced one new background record and zero moves. Disabling it again prevented another overdue run. This simulated the launch entry point without installing a real login job. |
+| Create a task, finish, reopen and finish again | Two registered files totalling 3,145,728 bytes. A hidden environment file stayed out. The original archive remained available and the next completion had sequence 2. |
+| Run foreground commands with and without disposal permission | A normal success, a failure returning 17, a missing executable returning 127 and a terminated child returning 143 all remained protected. Only an explicitly disposable successful command registered a member for later cleanup. |
+| Inspect 33 tool presets and a custom tool | The Copilot CLI, Pi, OpenClaw, Gemini CLI, Antigravity and custom sample groups counted 2,097,152 bytes each and zero eligible bytes. Nested Gemini directories counted once. Traversal and symlink registrations failed. Untracking preserved the original file. |
+| Read the local memory and MCP inventory | Four memory files, three instruction files, one skill and six declarations from four sample configurations. One declaration was marked disabled. A private name shared across two other sample clients received the same alias. Links did not yield previews or parsed configuration. The local stdio server registered zero sessions after the initialize reply, one after the client notification and zero after disconnect. |
+| Inspect a confirmed DeepSeek request using synthetic inventory | 84 uncached input, 0 cache hits and 7 output tokens. The estimate stayed unknown without prices. Temporary sample rates of USD 2, 1 and 8 per million tokens produced 0.000224 USD. This is arithmetic validation only. The rates were removed. |
+| Import two synthetic daily rows twice | Preview left the report empty. The second confirmed import replaced two rows. Total stayed 300 tokens and USD 3.25. Missing price stayed null. Mixed-agent and explicitly non-USD reports were rejected. |
+| Inspect local Docker without modifying resources | The final OrbStack API 1.50 observation found four images and zero removal candidates. A protected image could not proceed. A TCP override failed. No Docker images, volumes or containers were created or removed. Permanent deletion remains unexercised. |
+| Inspect a small synthetic GGUF v3 fixture | A keep marker blocked confirmation. Changing the file's timestamp blocked another attempt. After a fresh preview one file moved to Trash and was restored. Token reuse was refused. No user model was modified. |
+
+The [local preview](images/coding.png) displayed a fixture's plain text and masked the sample API key line. The [MCP configuration screen](images/mcp.png) showed a repeated name across two tools, one disabled declaration and one initialized local AfterRun session. The sample configurations contained placeholders. No external servers were contacted.
+
+The [schedule preview](images/schedule.png) showed two 14-day logs totalling 21.0 MB, 23.1 MB of separate manual caches, automatic moves off and a draft Monday 09:00 occurrence. The draft was discarded. The desktop also showed 33 tool presets, two task archives, the unpriced DeepSeek request and three imported daily rows with 388 tokens, one unpriced row and a partial USD 3.25 estimate.
+
+The [forecast screen](images/forecast.png) used eight explicitly constructed daily observations. Free space fell from 44 GB to 30 GB. The displayed pace was −2 GB per day, reaching 20 GB in five days. A Codex series at 7.60 GB growing by 800 MB per day reached its 10 GB threshold in three days. These are illustrative observations, unrelated to the actual free space on the test machine.
 
 ## 0.2.0 · Tools, analysis and opt-in AI
 

@@ -21,7 +21,12 @@ const hues: Record<string, string> = {
   npm: '#d65c66', Cargo: '#a6694d', Go: '#06a6cb', pip: '#cc9d28', Xcode: '#5579c5', Chromium: '#6772d5',
   Cursor: '#8970d2', OpenCode: '#8394ac', 'Gemini CLI': '#ca6fac', Playwright: '#87ac48',
 }
-export const color = (key: string) => hues[key] ?? '#8190a5'
+export function color(key: string) {
+  if (hues[key]) return hues[key]
+  let hash = 0
+  for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0
+  return 'hsl(' + (hash % 360) + ', 52%, 55%)'
+}
 export const toolName = (key: string) => key === 'AfterRun' ? t('任务临时区', 'Task folders') : key
 
 // Decimal units match Finder. Positive sub-KB values are never rounded to zero.

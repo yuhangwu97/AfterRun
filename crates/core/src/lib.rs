@@ -5,7 +5,14 @@ use std::collections::BTreeMap;
 pub mod advice;
 pub mod analyzer;
 pub mod cleanup;
+pub mod connections;
+pub mod costs;
+mod custom;
+pub mod daily_costs;
 mod engine;
+pub mod harnesses;
+pub mod memories;
+pub mod model_trash;
 pub mod monitor;
 pub mod resources;
 pub mod scan;
@@ -23,7 +30,13 @@ pub struct Settings {
     pub scratch: bool,
     pub dev_cache: bool,
     pub browser_cache: bool,
+    pub protected_groups: Vec<String>,
+    pub harness_roots: BTreeMap<String, String>,
     pub cadence: String,
+    pub schedule_hour: u32,
+    pub schedule_minute: u32,
+    pub schedule_weekday: u32,
+    pub background_schedule: bool,
     pub automatic: bool,
     pub low_space_gb: u32,
     pub tool_budget_gb: u32,
@@ -41,7 +54,13 @@ impl Default for Settings {
             scratch: true,
             dev_cache: true,
             browser_cache: true,
+            protected_groups: Vec::new(),
+            harness_roots: BTreeMap::new(),
             cadence: "manual".into(),
+            schedule_hour: 9,
+            schedule_minute: 0,
+            schedule_weekday: 1,
+            background_schedule: false,
             automatic: false,
             low_space_gb: 20,
             tool_budget_gb: 10,
@@ -50,6 +69,20 @@ impl Default for Settings {
             notifications: false,
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct SchedulePreview {
+    pub at: i64,
+    pub next_run: Option<i64>,
+    pub files: usize,
+    pub bytes: u64,
+    pub logs: usize,
+    pub tasks: usize,
+    pub protected: usize,
+    pub warnings: Vec<String>,
+    pub skipped_restored: usize,
+    pub manual_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,7 +174,18 @@ pub struct Monitor {
     pub pressure: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScheduleRun {
+    pub at: i64,
+    pub source: String,
+    pub state: String,
+    pub files: usize,
+    pub eligible: u64,
+    pub moved: u64,
+    pub warnings: usize,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
+    pub runs: Vec<ScheduleRun>,
     pub home: String,
     pub settings: Settings,
     pub latest: Option<Scan>,

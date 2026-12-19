@@ -16,6 +16,12 @@ AfterRun runs with the current user's permissions. It never needs root or a priv
 - The optional [MCP integration](docs/AGENT-INTEGRATION.md) returns a task ID and local path to the connected client. That client may send them to its own provider. Only connect trusted clients. The server can mark a task as disposable only if the same connection created it. It exposes no move or restore command.
 - The private SQLite files under `~/Library/Application Support/AfterRun` contain sensitive local information such as original paths, task names and cleanup history. They are not encrypted by AfterRun. Programs running as the same user can access that user's files. Keep account access and backups private.
 
+### Protection, schedule previews and upgrades
+
+- [Persistent protection](docs/RULES.md#persistent-group-protection) excludes one group ID from manual and scheduled moves. The group remains visible in usage totals. Related groups, including groups nested under the same path, remain independent. Changing protection replaces any existing inventory and invalidates its old scan ID. The mover rechecks the saved list. Protection never blocks recovery.
+- Use **Preview impact** or `afterrun schedule-preview` to check today's potential automatic scope. The preview saves no preferences or scan record and never moves files. It cannot authorize a later move. A positive estimate can appear even when automatic cleanup is disabled or a warning would block it. Actual runs check again. The separate `run-due` command can move files.
+- AfterRun 0.3.0 reads 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
+
 ### Optional read-only reports
 
 The following reports run on demand. None can create a cleanup candidate, authorize a move or enter a scheduled job. CLI output may contain local paths, image tags, model names or other identifying information.
@@ -25,6 +31,13 @@ The following reports run on demand. None can create a cleanup candidate, author
 | [Docker](docs/RESOURCES.md#docker) | Reads local context configuration and checks the selected Unix socket. The system curl client requests the engine version and disk usage for images, containers and build cache. Unsupported or conflicting endpoints are rejected. No remote fallback, volume request, registry lookup or prune. An unused image may still be a rollback requirement. |
 | [Local models](docs/RESOURCES.md) | Reads file metadata, snapshot link text and small Ollama manifests for supported local stores. It does not follow snapshot links, read model weight contents, run inference or remove models. Shared or unmatched files may still be in use. |
 | [Disk analyzer](docs/ANALYZER.md) | Limited to the selected Downloads, Movies or AfterRun scratch folder. Large-file mode reads metadata only. Duplicate mode requires explicit permission for each run, or `--duplicates` on the CLI. It reads matching files locally to compare hashes and bytes. Matches cover the main data fork and can differ in other metadata. Results and hashes are not written to scan history. |
+
+### Manual operations and coding data
+
+- [Image removal](docs/DOCKER-RECOVERY.md) is a separate, permanent, desktop-only action. Pause builds and tag changes and confirm external rollback needs. [Model moves](docs/MODEL-TRASH.md) require a separate header check and revalidation of an individual local file. Neither action runs on a schedule.
+- [Coding context](docs/CODING-INSIGHTS.md) parses local MCP configuration and lists memory, instruction and skill files on demand. A confirmed preview reads one file as text. Masking can miss private details. Only display this page on a private screen. Neither the text nor the configuration report enters model prompts or the stored inventory.
+- [Model costs](docs/COSTS.md) stores usage counts, service type, a model identifier, prices and imported daily totals locally. The two ledgers have separate removal controls. Never enter secrets as identifiers.
+- [Background scheduling](docs/SCHEDULING.md) requires explicit opt-in. Disable it before moving or uninstalling the app. Stop existing runs before changing a retention or cleanup policy.
 
 ### Optional model requests
 
@@ -40,6 +53,16 @@ The following reports run on demand. None can create a cleanup candidate, author
 ### Recovery
 
 Stop automatic moves before investigating a problem. Do not empty Trash, delete the journal, or remove the original parent directory. In **History → Files**, note the batch, exact item and any error. A batch can include moved, skipped and interrupted items.
+
+Choose the **Restore** button on a file row to recover only that item. Search and filters preserve the original one-based batch numbers. With the CLI, replace `BATCH_ID` with the actual ID. Check the original list and path before restoring, for example, the third entry.
+
+```sh
+afterrun history --batch BATCH_ID
+afterrun restore BATCH_ID --item 3
+afterrun history --batch BATCH_ID
+```
+
+An invalid, already restored, skipped or unavailable selection never falls back to the entire batch. Other entries remain untouched. **Restore batch** or `afterrun restore BATCH_ID` attempts the remaining files, including those hidden by a search. Check the per-file states and errors afterward. The receipt totals cover the entire batch.
 
 Restore uses exclusive, same-volume moves. If another file now exists at the destination, first preserve it elsewhere. Recreate any missing original directory only after confirming its correct path and ownership. Use AfterRun's Restore action to retry. If macOS denies access, use the recorded Trash name to locate the exact item in Finder. Because recovery operations use private staging names, Finder's Put Back action may point at the staging directory. Prefer the in-app action. Emptying Trash or modifying an item may make recovery impossible.
 
@@ -61,7 +84,17 @@ Please use a private security report on GitHub when available. Otherwise ask the
 
 可选的 [MCP 接口](docs/AGENT-INTEGRATION.md)会把任务编号和本机路径返回给客户端。客户端可能自行转发，请仅连接可信客户端。MCP 只能标记当前连接创建的任务，不提供移动或恢复命令。
 
-### 只读报告与模型外发
+### 分组保护、试算与升级
+
+- [持久分组保护](docs/RULES.md#持久分组保护)按分组编号排除手动与自动移动，继续统计占用。路径嵌套的不同分组各自生效。保护变更保存后，已有清单会被替换，旧扫描编号作废。执行时再次检查保护名单。历史恢复仍可使用。
+- “试算影响”或 `afterrun schedule-preview` 仅估算当前符合条件的范围，不保存偏好、不写扫描记录、不移动文件，也不授权未来操作。关闭自动整理或出现扫描警告时仍可能看到非零估算。实际执行前会重新检查。另一个命令 `afterrun run-due` 可能移动文件。
+- 0.3.0 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
+
+### 按需操作与模型外发
+
+- [Docker 单镜像删除](docs/DOCKER-RECOVERY.md)需另行确认，无法撤销。请先暂停构建和标签变更，确认无回滚需要。[本地模型回收](docs/MODEL-TRASH.md)单独核对所选文件的头部和占用。两者均不参与定期计划。
+- [AI 编程分析](docs/CODING-INSIGHTS.md)解析本机 MCP 配置，并按确认读取单份记忆、规则或技能文件。预览遮挡可能遗漏敏感内容。正文和配置报告不进入模型请求和持久化清单。
+- [模型成本](docs/COSTS.md)单独保留本机用量、服务类别、模型标识、单价和已导入日报。请勿将敏感信息填作标识。两类记录可分别清除。[后台计划](docs/SCHEDULING.md)须主动启用，移动或卸载应用前请先停用。
 
 - [Docker 和模型库](docs/RESOURCES.md)仅按需读取。Docker 核验本机上下文和套接字后，查询引擎版本及镜像、容器与构建缓存占用，不请求卷、不清理资源。模型库会查看文件属性、链接文本和小型 Ollama 清单，不读权重正文。无引用、未匹配或共享状态不能单独作为删除依据。
 - [磁盘分析](docs/ANALYZER.md)仅限所选的下载、影片或任务临时目录。大文件模式只读属性。重复比对每次都要授权读取内容，命令行通过 `--duplicates` 明确同意。比对在本机执行，主数据相同的文件仍可能具有不同的扩展属性。这些报告都不会进入整理计划或模型消息。
@@ -71,6 +104,10 @@ Please use a private security report on GitHub when available. Otherwise ask the
 
 ### 恢复与问题报告
 
-出现异常时先关闭自动移动，保留废纸篓、原目录和整理记录。打开历史记录中的文件清单，核对批次、路径和错误。优先使用应用内恢复。若原位置已有同名文件，先另行保留它。原目录缺失时，确认路径和归属后再重建并重试。访达的“放回原处”可能指向暂存目录。清空废纸篓或修改文件可能导致无法恢复。
+出现异常时先关闭自动移动，保留废纸篓、原目录和整理记录。打开文件清单，核对批次、原始路径和错误。单击文件行的“恢复”只处理该项。序号从 1 开始，筛选和搜索不会改变原批次序号。
+
+命令行先用 `afterrun history --batch BATCH_ID` 查看原始清单，将 `BATCH_ID` 换成真实批次编号。例如确认第 3 项后，执行 `afterrun restore BATCH_ID --item 3`，再查看清单。无效、已恢复、已跳过或不可用的序号都不会触发整批恢复。其他文件保持原状。之后仍可用“恢复整批”或 `afterrun restore BATCH_ID` 恢复剩余文件，包括被搜索隐藏的项目。回执为批次累计值，请同时核对各项状态和错误。
+
+若原位置已有同名文件，先另行保留它。原目录缺失时，确认路径和归属后再重建并重试。访达的“放回原处”可能指向暂存目录。优先使用应用内恢复。清空废纸篓或修改文件可能导致无法恢复。
 
 如仓库支持私密安全报告，请优先使用该渠道。否则请先向维护者索取私密联系渠道。公开内容仅保留最少的版本与现象说明，勿上传个人路径、数据库、进程明细、模型请求与回复、账号或密钥。

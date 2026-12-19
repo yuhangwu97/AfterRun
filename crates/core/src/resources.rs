@@ -1,4 +1,4 @@
-//! On-demand local inventories, separate from every cleanup and schedule path.
+//! On-demand local inventories and a separate, single-image Docker action.
 //! No credentials, labels, commands or build descriptions are returned.
 use anyhow::{bail, ensure, Context, Result};
 use chrono::Utc;
@@ -8,10 +8,15 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     env,
     fs::{File, OpenOptions},
-    io::{self, Read},
-    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    io::{self, Read, Write},
+    os::unix::{
+        fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
 };
 
 fn home() -> Result<PathBuf> {
@@ -49,6 +54,7 @@ pub struct DockerReport {
     pub at: i64,
     pub context: String,
     pub api: String,
+    pub engine: String,
     pub layers_bytes: Option<u64>,
     pub images: Vec<Image>,
     pub unmatched: Vec<Container>,
@@ -70,6 +76,9 @@ pub struct Image {
     references: Vec<Container>,
     reported: Option<u64>,
     unreferenced: bool,
+    candidate: bool,
+    #[serde(skip)]
+    created: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -110,10 +119,60 @@ struct Usage {
 #[serde(rename_all = "PascalCase")]
 struct ImageInfo {
     id: String,
+    #[serde(default, deserialize_with = "docker_list")]
     repo_tags: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "docker_list")]
+    repo_digests: Option<Vec<String>>,
+    #[serde(rename = "Labels", default, deserialize_with = "no_labels")]
+    unlabelled: bool,
+    parent_id: Option<String>,
+    created: Option<i64>,
+    descriptor: Option<Descriptor>,
     size: u64,
     shared_size: Option<i64>,
     containers: Option<i64>,
+}
+
+// Moby can encode an empty list/map as JSON null. A missing field remains
+// unknown and blocks deletion. Never retain image label values.
+fn docker_list<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Vec<T>>, D::Error> {
+    Ok(Some(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default()))
+}
+
+fn no_labels<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(
+        Option::<HashMap<String, serde::de::IgnoredAny>>::deserialize(d)?
+            .is_none_or(|map| map.is_empty()),
+    )
+}
+
+#[derive(Deserialize)]
+struct Descriptor {
+    #[serde(rename = "mediaType")]
+    media_type: Option<String>,
+}
+
+impl ImageInfo {
+    fn standalone(&self) -> bool {
+        valid_image(&self.id)
+            && self.size > 0
+            && self.created.is_some_and(old_enough)
+            && self.parent_id.as_deref() == Some("")
+            && self.unlabelled
+            && self.repo_tags.as_ref().is_some_and(Vec::is_empty)
+            && self.repo_digests.as_ref().is_some_and(Vec::is_empty)
+            && self.descriptor.as_ref().is_none_or(|d| {
+                matches!(
+                    d.media_type.as_deref(),
+                    Some(
+                        "application/vnd.oci.image.manifest.v1+json"
+                            | "application/vnd.docker.distribution.manifest.v2+json"
+                    )
+                )
+            })
+    }
 }
 
 #[derive(Deserialize)]
@@ -293,6 +352,70 @@ fn minor(v: &str) -> Result<u32> {
     Ok(v.strip_prefix("1.").context(UNSUPPORTED)?.parse()?)
 }
 
+const PROTECTED: &str = "镜像受保护或缺少可靠证据 · Image protected or insufficient evidence";
+const STALE: &str =
+    "Docker 已变更或预览已过期，请刷新 · Docker changed or preview expired. Refresh first";
+
+fn valid_image(id: &str) -> bool {
+    id.strip_prefix("sha256:").is_some_and(|s| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+fn old_enough(at: i64) -> bool {
+    at > 0 && at <= Utc::now().timestamp() - 30 * 86400
+}
+
+#[derive(Deserialize)]
+struct Daemon {
+    #[serde(rename = "ID")]
+    id: String,
+    #[serde(rename = "Swarm")]
+    swarm: Swarm,
+}
+
+#[derive(Deserialize)]
+struct Swarm {
+    #[serde(rename = "LocalNodeState")]
+    state: String,
+}
+
+// Tie a report to the daemon, its actual local socket and the selected
+// context. Include config metadata so a switch away and back invalidates it.
+fn engine_stamp(context: &str, socket: &Path, api: &str) -> Result<String> {
+    let root = home()?;
+    let (selected, current) = docker_socket(&root)?;
+    ensure!(selected == context && current == socket, STALE);
+    let info: Daemon = get(socket, &format!("/v{api}/info"))?;
+    ensure!(
+        !info.id.trim().is_empty() && info.swarm.state == "inactive",
+        PROTECTED
+    );
+    let mut hash = Sha256::new();
+    hash.update(format!("{context}\0{api}\0{}\0", info.id));
+    let config = root.join(".docker/config.json");
+    let key = format!("{:x}", Sha256::digest(context.as_bytes()));
+    let metadata = root
+        .join(".docker/contexts/meta")
+        .join(key)
+        .join("meta.json");
+    for path in [socket, &config, &metadata] {
+        hash.update(path.as_os_str().as_encoded_bytes());
+        let meta = match path.symlink_metadata() {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && path != socket => continue,
+            Err(_) => bail!(UNSUPPORTED),
+        };
+        hash.update(meta.dev().to_le_bytes());
+        hash.update(meta.ino().to_le_bytes());
+        hash.update(meta.ctime().to_le_bytes());
+        hash.update(meta.ctime_nsec().to_le_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 pub fn docker_report() -> Result<DockerReport> {
     let (context, socket) = docker_socket(&home()?)?;
     let v: Version = get(&socket, "/version")?;
@@ -302,10 +425,19 @@ pub fn docker_report() -> Result<DockerReport> {
         "Docker Engine API 1.44–1.50 required"
     );
     let api = format!("1.{minor_version}");
+    // Keep read-only inventory available on engines that cannot be verified.
+    let engine = engine_stamp(&context, &socket, &api).unwrap_or_default();
     let usage: Usage = get(
         &socket,
         &format!("/v{api}/system/df?type=image&type=container&type=build-cache"),
     )?;
+    let checkable = !engine.is_empty()
+        && usage.containers.is_some()
+        && usage
+            .build_cache
+            .as_ref()
+            .is_some_and(|list| list.iter().all(|c| !c.in_use))
+        && engine_stamp(&context, &socket, &api).is_ok_and(|stamp| stamp == engine);
     let mut refs: HashMap<String, Vec<Container>> = HashMap::new();
     let mut running = 0;
     let mut other = 0;
@@ -342,6 +474,7 @@ pub fn docker_report() -> Result<DockerReport> {
         // Disagreement, missing reference counts, or a stopped container
         // rule out the unreferenced classification.
         let unused = references.is_empty() && reported == Some(0);
+        let candidate = checkable && unused && shared == Some(0) && img.standalone();
         if unused {
             unreferenced += 1;
             if let Some(s) = shared {
@@ -356,7 +489,14 @@ pub fn docker_report() -> Result<DockerReport> {
             references,
             reported,
             unreferenced: unused,
+            candidate,
+            created: img.created,
         });
+    }
+    if !refs.is_empty() {
+        for image in &mut images {
+            image.candidate = false;
+        }
     }
     images.sort_by_key(|i| std::cmp::Reverse((i.unreferenced, i.bytes)));
     let mut cache = usage.build_cache.unwrap_or_default();
@@ -373,6 +513,7 @@ pub fn docker_report() -> Result<DockerReport> {
         at: Utc::now().timestamp(),
         context,
         api,
+        engine,
         layers_bytes: usage.layers_size.and_then(|v| u64::try_from(v).ok()),
         images,
         unmatched: refs.into_values().flatten().collect(),
@@ -383,6 +524,237 @@ pub fn docker_report() -> Result<DockerReport> {
         cache,
         cache_bytes,
         cache_estimate,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct InspectImage {
+    id: String,
+    #[serde(deserialize_with = "docker_list")]
+    repo_tags: Option<Vec<String>>,
+    #[serde(deserialize_with = "docker_list")]
+    repo_digests: Option<Vec<String>>,
+    parent: String,
+    created: String,
+    metadata: ImageMetadata,
+}
+
+#[derive(Deserialize)]
+struct ImageMetadata {
+    #[serde(rename = "LastTagTime")]
+    last_tag: String,
+}
+
+#[derive(Deserialize)]
+struct MountedImage {
+    #[serde(rename = "ImageID")]
+    image_id: String,
+    #[serde(rename = "Mounts", deserialize_with = "docker_list")]
+    mounts: Option<Vec<MountType>>,
+}
+
+#[derive(Deserialize)]
+struct MountType {
+    #[serde(rename = "Type")]
+    kind: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DockerPreview {
+    token: String,
+    id: String,
+    engine: String,
+    context: String,
+    bytes: u64,
+    created: i64,
+    last_tag: i64,
+    at: i64,
+    expires: i64,
+}
+
+#[derive(Serialize)]
+pub struct DockerRemoval {
+    id: String,
+    acknowledged: bool,
+    absent: Option<bool>,
+    at: i64,
+}
+
+const TTL: i64 = 90;
+static PREVIEW: Mutex<Option<(Instant, DockerPreview)>> = Mutex::new(None);
+
+fn exactly_one<'a>(images: &'a [ImageInfo], image: &Image) -> Result<&'a ImageInfo> {
+    let mut found = images.iter().filter(|i| i.id == image.id);
+    let row = found.next().context(PROTECTED)?;
+    ensure!(
+        found.next().is_none()
+            && row.standalone()
+            && row.created == image.created
+            && row.size == image.bytes,
+        PROTECTED
+    );
+    Ok(row)
+}
+
+fn timestamp(iso: &str) -> Result<i64> {
+    let at = chrono::DateTime::parse_from_rfc3339(iso)
+        .map_err(|_| anyhow::anyhow!(PROTECTED))?
+        .timestamp();
+    ensure!(old_enough(at), PROTECTED);
+    Ok(at)
+}
+
+// Rebuild the complete evidence on both sides of the confirmation prompt.
+// No client-supplied socket, endpoint, timestamp or reference count is used.
+fn check_image(id: &str, engine: &str) -> Result<(DockerReport, PathBuf, u64, i64, i64)> {
+    ensure!(
+        valid_image(id),
+        "请提供完整镜像 ID · Full sha256 image ID required"
+    );
+    ensure!(!engine.is_empty(), PROTECTED);
+    let report = docker_report()?;
+    ensure!(engine == report.engine, STALE);
+    let mut rows = report.images.iter().filter(|i| i.id == id);
+    let image = rows.next().context(PROTECTED)?;
+    ensure!(image.candidate && rows.next().is_none(), PROTECTED);
+    let (context, socket) = docker_socket(&home()?)?;
+    ensure!(
+        context == report.context && engine_stamp(&context, &socket, &report.api)? == engine,
+        STALE
+    );
+    let api = &report.api;
+    let all: Vec<ImageInfo> = get(&socket, &format!("/v{api}/images/json?all=1&digests=1"))?;
+    exactly_one(&all, image)?;
+    ensure!(
+        all.iter()
+            .all(|i| i.parent_id.as_deref().is_some_and(|parent| parent != id)),
+        PROTECTED
+    );
+    let dangling: Vec<ImageInfo> = get(
+        &socket,
+        &format!("/v{api}/images/json?digests=1&filters=%7B%22dangling%22%3A%5B%22true%22%5D%7D"),
+    )?;
+    exactly_one(&dangling, image)?;
+    // Stopped containers count. An image mount can also keep another
+    // image live, even if it is not the container's root image.
+    let containers: Vec<MountedImage> = get(&socket, &format!("/v{api}/containers/json?all=1"))?;
+    ensure!(
+        containers.len() as u64 == report.running + report.other
+            && containers.iter().all(|c| valid_image(&c.image_id)
+                && c.image_id != id
+                && c.mounts.as_ref().is_some_and(|mounts| mounts
+                    .iter()
+                    .all(|m| matches!(m.kind.as_str(), "bind" | "volume" | "tmpfs")))),
+        PROTECTED
+    );
+    let bytes = image.bytes;
+    let created = image.created.context(PROTECTED)?;
+    let last_tag = inspect_image(&socket, api, id, created)?;
+    ensure!(engine_stamp(&context, &socket, api)? == engine, STALE);
+    Ok((report, socket, bytes, created, last_tag))
+}
+
+fn inspect_image(socket: &Path, api: &str, id: &str, created: i64) -> Result<i64> {
+    let info: InspectImage = get(socket, &format!("/v{api}/images/{id}/json"))?;
+    ensure!(
+        info.id == id
+            && info.parent.is_empty()
+            && timestamp(&info.created)? == created
+            && info.repo_tags.as_ref().is_some_and(Vec::is_empty)
+            && info.repo_digests.as_ref().is_some_and(Vec::is_empty),
+        PROTECTED
+    );
+    timestamp(&info.metadata.last_tag)
+}
+
+pub fn docker_preview(image_id: String, engine: String) -> Result<DockerPreview> {
+    let mut slot = PREVIEW.try_lock().map_err(|_| anyhow::anyhow!(STALE))?;
+    *slot = None;
+    let (report, _, bytes, created, last_tag) = check_image(&image_id, &engine)?;
+    let at = Utc::now().timestamp();
+    let preview = DockerPreview {
+        token: uuid::Uuid::new_v4().to_string(),
+        id: image_id,
+        engine,
+        context: report.context,
+        bytes,
+        created,
+        last_tag,
+        at,
+        expires: at + TTL,
+    };
+    *slot = Some((Instant::now(), preview.clone()));
+    Ok(preview)
+}
+
+// Use an already-connected socket for the sole mutation. A replacement
+// of the socket path after the last checks cannot redirect this request.
+fn remove_one(mut stream: UnixStream, api: &str, id: &str) -> Result<bool> {
+    const MAX: u64 = 1024 * 1024;
+    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(3)))?;
+    // HTTP/1.0 with Connection: close avoids transfer encoding and retries.
+    let request = format!("DELETE /v{api}/images/{id}?force=false&noprune=true HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    stream.write_all(request.as_bytes())?;
+    let mut bytes = Vec::new();
+    stream.take(MAX + 1).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX, OFFLINE);
+    let response = std::str::from_utf8(&bytes)?;
+    let (header, body) = response.split_once("\r\n\r\n").context(OFFLINE)?;
+    if !(header.starts_with("HTTP/1.0 200 ") || header.starts_with("HTTP/1.1 200 ")) {
+        return Ok(false);
+    }
+    let records: Vec<serde_json::Value> = serde_json::from_str(body)?;
+    // Layer IDs may accompany the image ID. No untagging is expected.
+    Ok(records.iter().any(|r| r["Deleted"] == id)
+        && records.iter().all(|r| r.get("Untagged").is_none()))
+}
+
+fn absent(report: &DockerReport, socket: &Path, id: &str) -> Result<bool> {
+    let api = &report.api;
+    let images: Vec<ImageInfo> = get(socket, &format!("/v{api}/images/json?all=1&digests=1"))?;
+    ensure!(
+        engine_stamp(&report.context, socket, api)? == report.engine,
+        STALE
+    );
+    Ok(!images.iter().any(|i| i.id == id))
+}
+
+pub fn docker_remove(token: String, image_id: String, confirmed: bool) -> Result<DockerRemoval> {
+    let mut slot = PREVIEW.try_lock().map_err(|_| anyhow::anyhow!(STALE))?;
+    let (issued, plan) = slot.take().context(STALE)?;
+    let current = || {
+        issued.elapsed() < Duration::from_secs(TTL as u64)
+            && (plan.at..plan.expires).contains(&Utc::now().timestamp())
+    };
+    ensure!(
+        confirmed && token == plan.token && image_id == plan.id && current(),
+        STALE
+    );
+    let (report, socket, bytes, created, last_tag) = check_image(&image_id, &plan.engine)?;
+    ensure!(
+        bytes == plan.bytes && created == plan.created && last_tag == plan.last_tag,
+        STALE
+    );
+    let stream = UnixStream::connect(&socket).context(OFFLINE)?;
+    ensure!(
+        engine_stamp(&report.context, &socket, &report.api)? == plan.engine,
+        STALE
+    );
+    ensure!(
+        inspect_image(&socket, &report.api, &image_id, created)? == last_tag && current(),
+        STALE
+    );
+    // Once the request may have reached the daemon, always attempt readback.
+    // Do not retry, or turn a timeout plus a missing image into success.
+    let acknowledged = remove_one(stream, &report.api, &image_id).unwrap_or(false);
+    let absent = absent(&report, &socket, &image_id).ok();
+    Ok(DockerRemoval {
+        id: image_id,
+        acknowledged,
+        absent,
+        at: Utc::now().timestamp(),
     })
 }
 
@@ -400,21 +772,21 @@ pub struct ModelReport {
 
 #[derive(Serialize)]
 pub struct Model {
-    provider: &'static str,
-    name: String,
-    path: PathBuf,
-    bytes: u64,
-    shared_bytes: u64,
-    files: usize,
-    largest: Vec<Weight>,
+    pub provider: &'static str,
+    pub name: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub shared_bytes: u64,
+    pub files: usize,
+    pub largest: Vec<Weight>,
 }
 
 #[derive(Serialize)]
 pub struct Weight {
-    path: PathBuf,
-    bytes: u64,
-    logical: u64,
-    shared: bool,
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub logical: u64,
+    pub shared: bool,
 }
 
 #[derive(Deserialize)]

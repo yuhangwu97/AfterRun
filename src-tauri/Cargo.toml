@@ -13,6 +13,8 @@ tauri-build = {version = "2", features = [] }
 [dependencies]
 afterrun-core.workspace = true
 anyhow.workspace = true
+libc.workspace = true
+plist = "1"
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

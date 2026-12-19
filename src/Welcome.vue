@@ -10,7 +10,7 @@ import { t } from './display'
       <div class="copy">
         <div class="eyebrow">AfterRun</div>
         <h2>{{ t('看看开发工具用了多少空间', 'See where your disk space goes') }}</h2>
-        <p>{{ t('检查 Codex、Claude Code、开发工具和浏览器缓存。首次扫描只统计文件，不移动任何内容。', 'Review AI tools, developer caches and browser storage. Your first scan only measures files. Nothing is moved.') }}</p>
+        <p>{{ t('查看 Codex、Claude Code、Cursor 等工具与缓存占用。首次扫描只统计大小。更多工具可在「任务临时区 → 工具接入」添加。', 'Review Codex, Claude Code, Cursor and other tools. The first scan only measures usage. Add more in Task folders → Harnesses.') }}</p>
         <button class="primary large" :disabled="!!pending" @click="rescan">
           <LoaderCircle class="spin" v-if="pending" /><ScanLine v-else/>
           {{ pending ? t('正在扫描…', 'Scanning…') : t('开始扫描', 'Start scan') }}

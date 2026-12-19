@@ -1,6 +1,6 @@
 //! Read-only advice. Never accept a prompt, file name, URL path or action from
 //! a model. Regenerate the reviewed aggregate locally before each request.
-use crate::{Point, Scan, Settings};
+use crate::{costs, Point, Scan, Settings};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -151,9 +151,15 @@ pub(crate) fn preview(
         _ => bail!("Unknown analysis type"),
     };
     let mut totals = BTreeMap::<&str, (u64, u64)>::new();
+    let catalog = crate::harnesses::catalog();
     for group in &scan.groups {
         // This is deliberately a closed list even if local SQLite is modified.
-        let Some(&tool) = TOOLS.iter().find(|&&name| name == group.tool) else {
+        let Some(tool) = TOOLS
+            .iter()
+            .copied()
+            .chain(catalog.iter().map(|h| h.label))
+            .find(|&name| name == group.tool)
+        else {
             continue;
         };
         let sum = totals.entry(tool).or_default();
@@ -364,6 +370,71 @@ pub fn analyze(request: Request, current: Preview) -> Result<String> {
             &mut length,
         )
     };
+    let raw = if status == 200 {
+        serde_json::from_slice::<serde_json::Value>(&buffer[..length]).ok()
+    } else {
+        None
+    };
+    // Account once per confirmed HTTP attempt, even when the answer is
+    // unusable. Never take the model ID or provider name from the response.
+    let provider = match base.to_ascii_lowercase().as_str() {
+        "https://api.openai.com/v1" => "openai",
+        "https://api.deepseek.com/v1" => "deepseek",
+        _ if local => "local",
+        _ => "custom",
+    };
+    let model = ledger_model(&request);
+    let saved = costs::record(provider, &model, raw.as_ref().and_then(|v| v.get("usage"))).is_ok();
+    let result = finish(status, raw, current.ranking, &request.key);
+    if saved {
+        return result;
+    }
+    let warning =
+        "本次用量未能保存，请勿为补记而重发 · Usage was not saved. Do not resend to record it.";
+    match result {
+        Ok(answer) => Ok(format!("{answer}\n\n{warning}")),
+        Err(error) => bail!("{error} · {warning}"),
+    }
+}
+
+fn ledger_model(request: &Request) -> String {
+    let model = request.model.to_ascii_lowercase();
+    let host = request
+        .endpoint
+        .strip_prefix("https://")
+        .and_then(|s| s.strip_suffix("/v1"));
+    if model.contains('@')
+        || model.contains("..")
+        || model.split('/').any(|slug| {
+            slug.is_empty()
+                || slug.starts_with('.')
+                || ["sk-", "gsk_", "ghp_", "hf_"]
+                    .iter()
+                    .any(|prefix| slug.starts_with(*prefix))
+        })
+        || (!request.key.is_empty() && request.model.contains(&request.key))
+        || host.is_some_and(|s| model.contains(&s.to_ascii_lowercase()))
+    {
+        return costs::PRIVATE.into();
+    }
+    // An org/model identifier can also be a relative path. Keep namespaced
+    // models separately priceable without storing the literal string.
+    match model.matches('/').count() {
+        0 => request.model.clone(),
+        1 => {
+            let digest = format!("{:x}", Sha256::digest(request.model.as_bytes()));
+            format!("#{}", &digest[..16])
+        }
+        _ => costs::PRIVATE.into(),
+    }
+}
+
+fn finish(
+    status: libc::c_long,
+    raw: Option<serde_json::Value>,
+    ranking: Option<Ranking>,
+    key: &str,
+) -> Result<String> {
     match status {
         200 => (),
         -2 => bail!("分析超时，未自动重试 · Timed out. No automatic retry."),
@@ -377,18 +448,17 @@ pub fn analyze(request: Request, current: Preview) -> Result<String> {
         400..=599 => bail!("模型服务返回 HTTP {status} · Model service error"),
         _ => bail!("无法连接服务，请核对地址及服务状态 · Cannot connect to the service"),
     }
-    let raw: serde_json::Value = serde_json::from_slice(&buffer[..length])
-        .map_err(|_| anyhow::anyhow!("无法解析模型响应 · Invalid JSON response"))?;
+    let raw = raw.context("无法解析模型响应 · Invalid JSON response")?;
     let reply = raw["choices"][0]["message"]["content"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() < 32_768)
         .context("未收到有效分析内容 · No usable response from the model")?;
     ensure!(
-        local || !reply.contains(&request.key),
+        key.is_empty() || !reply.contains(key),
         "Unexpected response"
     );
-    if let Some(ranking) = current.ranking {
+    if let Some(ranking) = ranking {
         return ranking.render(reply);
     }
     // Small instruction models sometimes loop over a numbered list. Do not

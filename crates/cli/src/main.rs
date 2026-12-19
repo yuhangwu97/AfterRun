@@ -1,5 +1,6 @@
 //! CLI output on stdout is structured; diagnostics go to stderr.
 mod mcp;
+mod wrap;
 use afterrun_core::{advice, analyzer, monitor, resources, Engine};
 use anyhow::{ensure, Result};
 use clap::{Parser, Subcommand};
@@ -17,6 +18,20 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// List the built-in harness IDs and their default inventory locations.
+    Harnesses,
+    /// Inventory known local memory, instruction and skill files. Metadata only.
+    Memories,
+    /// Inspect local MCP declarations. Does not start or contact servers.
+    McpInventory,
+    /// Count observed, initialized connections to this version of AfterRun MCP.
+    McpSessions,
+    /// Add a custom home-relative tool directory to read-only inventory.
+    Track { id: String, folder: String },
+    /// Stop tracking one custom tool. Does not change its files or historical trends.
+    Untrack { id: String },
+    /// Run a CLI with a private task directory and archive its file list on exit.
+    Wrap(wrap::Wrap),
     /// Scan known tool directories. Prints the preview ID and eligible file IDs.
     Scan,
     /// Show settings, latest inventory, weekly data, tasks and receipts.
@@ -25,8 +40,28 @@ enum Command {
     Processes,
     /// Read image references and build cache from the selected local Docker context.
     Docker,
+    /// Read-only eligibility check. Removing an image requires the desktop.
+    DockerPreview { image_id: String },
     /// Inspect local model weights and shared storage.
     Models,
+    /// Validate an independent LM Studio weight, including its GGUF header.
+    ModelTrashPreview { path: String },
+    /// Move one verified weight to Trash with a fresh, one-use preview.
+    ModelTrash {
+        #[arg(long)]
+        stamp: String,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
+    /// Inspect a single tool's daily JSON on stdin. Save only with --confirm.
+    ImportCosts {
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// Read daily agent totals imported from user-selected reports.
+    DailyCosts,
     /// Find large files. --duplicates explicitly permits reading contents for local comparison.
     Analyze {
         #[arg(value_parser = ["downloads","movies","scratch"])]
@@ -36,7 +71,13 @@ enum Command {
         #[arg(long)]
         duplicates: bool,
     },
-    /// Preview a path-free report. Sending requires --model and --confirm STAMP.
+    /// Local usage and estimates for AfterRun's own model requests.
+    Costs {
+        /// 7, 30, or 0 for all recorded requests.
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+    },
+    /// Preview a path-free report. Sends record local usage. Requires --model and --confirm STAMP to send.
     Advice {
         #[arg(long, default_value="space",value_parser=["space","growth","schedule"])]
         focus: String,
@@ -55,6 +96,26 @@ enum Command {
     },
     /// Run at most one due occurrence using the saved desktop policy.
     RunDue,
+    /// Estimate automatic candidates without saving settings or moving files.
+    SchedulePreview {
+        #[arg(long)]
+        days: Option<u32>,
+        #[arg(long, value_parser=["manual","daily","weekly"])]
+        cadence: Option<String>,
+        /// Local 24-hour clock, e.g. 18:30.
+        #[arg(long)]
+        time: Option<String>,
+        /// 1 for Monday through 7 for Sunday, for weekly plans.
+        #[arg(long)]
+        weekday: Option<u32>,
+    },
+    /// Keep this group out of manual and scheduled moves. Manage exceptions in Settings.
+    Protect {
+        #[arg(long)]
+        scan: String,
+        #[arg(long)]
+        group: String,
+    },
     /// Move only explicitly selected IDs from a recent preview to Trash.
     Clean {
         #[arg(long)]
@@ -71,7 +132,12 @@ enum Command {
         batch: Option<String>,
     },
     /// Recover a previous batch without overwriting existing files.
-    Restore { batch: String },
+    Restore {
+        batch: String,
+        /// Restore only this entry (count from 1 in the original batch listing).
+        #[arg(long)]
+        item: Option<usize>,
+    },
     /// Manage dedicated disposable scratch directories.
     Task {
         #[command(subcommand)]
@@ -84,6 +150,11 @@ enum Command {
 #[derive(Subcommand)]
 enum TaskCommand {
     List,
+    /// Show finish records or the original manifest for one archive.
+    Archives {
+        #[arg(long)]
+        id: Option<String>,
+    },
     /// Create a new empty private scratch folder, never point at an existing path.
     Create {
         name: String,
@@ -108,10 +179,51 @@ fn print(value: impl serde::Serialize) -> Result<()> {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.command {
+        Command::Harnesses => return print(afterrun_core::harnesses::catalog()),
+        Command::Memories => return print(Engine::open()?.memories()?),
+        Command::McpInventory => return print(Engine::open()?.mcp_inventory()?),
+        Command::McpSessions => return print(Engine::open()?.mcp_sessions()?),
+        Command::Wrap(args) => std::process::exit(wrap::run(args)?),
+        Command::Track { id, folder } => {
+            let mut engine = Engine::open()?;
+            engine.track(&id, Some(folder))?;
+            return print(engine.settings()?.harness_roots);
+        }
+        Command::Untrack { id } => {
+            let mut engine = Engine::open()?;
+            engine.track(&id, None)?;
+            return print(engine.settings()?.harness_roots);
+        }
         Command::Mcp => return mcp::serve(),
         Command::Processes => return print(monitor::monitor()?),
         Command::Docker => return print(resources::docker_report()?),
+        Command::DockerPreview { image_id } => {
+            return print(resources::docker_preview(
+                image_id,
+                resources::docker_report()?.engine,
+            )?)
+        }
+        Command::ModelTrashPreview { path } => {
+            return print(Engine::open()?.model_trash_preview(&path)?)
+        }
+        Command::ModelTrash { stamp, confirm } => {
+            return print(Engine::open()?.model_trash(&stamp, confirm)?)
+        }
+        Command::DailyCosts => return print(afterrun_core::daily_costs::report()?),
+        Command::ImportCosts { source, confirm } => {
+            ensure!(
+                !io::stdin().is_terminal(),
+                "Pipe in a daily report on stdin"
+            );
+            let mut body = String::new();
+            io::stdin()
+                .lock()
+                .take(4_000_001)
+                .read_to_string(&mut body)?;
+            return print(afterrun_core::daily_costs::import(&source, &body, confirm)?);
+        }
         Command::Models => return print(resources::model_report()?),
+        Command::Costs { days } => return print(afterrun_core::costs::report(days)?),
         Command::Analyze {
             scope,
             min_mb,
@@ -168,17 +280,60 @@ fn main() -> Result<()> {
         Command::Scan => print(e.scan()?),
         Command::Status => print(e.state()?),
         Command::RunDue => print(e.scheduled()?),
+        Command::SchedulePreview {
+            days,
+            cadence,
+            time,
+            weekday,
+        } => {
+            let mut cfg = e.settings()?;
+            if let Some(days) = days {
+                cfg.retention_days = days;
+            }
+            if let Some(cadence) = cadence {
+                cfg.cadence = cadence;
+                cfg.background_schedule = false;
+            }
+            if let Some(time) = time {
+                let (h, m) = time
+                    .split_once(':')
+                    .ok_or_else(|| anyhow::anyhow!("Use HH:MM"))?;
+                cfg.schedule_hour = h.parse()?;
+                cfg.schedule_minute = m.parse()?;
+            }
+            if let Some(day) = weekday {
+                cfg.schedule_weekday = day;
+            }
+            print(e.schedule_preview(&cfg)?)
+        }
+        Command::Protect { scan, group } => {
+            e.protect(&scan, &group)?;
+            print(serde_json::json!({"protected":group}))
+        }
         Command::Clean { scan, ids, confirm } => {
             ensure!(confirm, "Pass --confirm");
             print(e.clean(&scan, &ids)?)
         }
-        Command::Restore { batch } => print(e.restore(&batch)?),
+        Command::Restore { batch, item } => match item {
+            Some(n) => print(
+                e.restore_one(
+                    &batch,
+                    n.checked_sub(1)
+                        .ok_or_else(|| anyhow::anyhow!("Entry numbers start at 1"))?,
+                )?,
+            ),
+            None => print(e.restore(&batch)?),
+        },
         Command::History { batch } => match batch {
             Some(id) => print(e.details(&id)?),
             None => print(e.history()?),
         },
         Command::Task { operation } => match operation {
             TaskCommand::List => print(e.tasks()?),
+            TaskCommand::Archives { id } => match id {
+                Some(id) => print(e.archive_details(&id)?),
+                None => print(e.archives()?),
+            },
             TaskCommand::Create { name } => print(e.create_task(&name)?),
             TaskCommand::Finish { id, disposable } => {
                 ensure!(

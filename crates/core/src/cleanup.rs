@@ -2,7 +2,7 @@
 //! Persist all intents before the first rename. Each intent has a unique,
 //! deterministic staging name, so a crash between rename, the system Trash API
 //! and the receipt update does not require a directory scan or a guessed path.
-use crate::{scan, Candidate, EntryInfo, Receipt, Settings};
+use crate::{model_trash, scan, Candidate, EntryInfo, Receipt, Settings};
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -118,7 +118,7 @@ fn matches(path: &Path, item: &Candidate) -> bool {
         .is_ok_and(|meta| same_file(item, &meta))
 }
 
-fn pin(path: &Path, item: &Candidate) -> Result<File> {
+pub(crate) fn pin(path: &Path, item: &Candidate) -> Result<File> {
     let file = open(path, libc::O_EXLOCK).context("file busy, missing or inaccessible")?;
     ensure!(
         same_file(item, &file.metadata()?),
@@ -133,13 +133,24 @@ fn authorize<'a>(roots: &'a [scan::Root], item: &Candidate) -> Result<&'a scan::
     let path = Path::new(&item.path);
     let root = roots.iter().find(|root| {
         root.id == item.group_id
-            && matches!(root.kind.as_str(), "log" | "task" | "dev" | "browser")
+            && matches!(
+                root.kind.as_str(),
+                "log" | "task" | "dev" | "browser" | "model"
+            )
             && absolute(path)
             && path.starts_with(&root.path)
             && path != root.path
             && scan::authorized(root, path)
     });
     root.context("location is no longer eligible")
+}
+
+enum Selection<'a> {
+    Regular {
+        roots: &'a [scan::Root],
+        scheduled: bool,
+    },
+    Model(&'a model_trash::Approval),
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -276,19 +287,28 @@ impl Journal {
 
     fn move_one(
         &self,
-        roots: &[scan::Root],
+        selection: &Selection<'_>,
         settings: &Settings,
         stage: &Path,
         entry: &mut Entry,
     ) -> Result<()> {
         let item = &entry.item;
         let original = Path::new(&item.path);
-        let root = authorize(roots, item)?;
-        ensure!(
-            scan::allowed(root, original, settings, &item.id),
-            "outside retention or category policy"
-        );
+        match selection {
+            Selection::Regular { roots, .. } => {
+                let root = authorize(roots, item)?;
+                ensure!(
+                    root.kind != "model" && scan::allowed(root, original, settings, &item.id),
+                    "outside retention or category policy"
+                );
+            }
+            Selection::Model(approval) => ensure!(approval.item() == item, "unexpected model item"),
+        }
         let file = pin(original, item)?;
+        if let Selection::Model(approval) = selection {
+            approval.recheck(item, settings)?;
+            native::check_idle(original)?;
+        }
         ensure!(
             scan::matches_id(item, &file.metadata()?),
             "attributes changed since preview"
@@ -330,15 +350,16 @@ impl Journal {
         }
     }
 
-    fn restore_one(
+    fn restore_entry(
         &self,
+        home: &Path,
         roots: &[scan::Root],
         id: &str,
         i: usize,
         entry: &mut Entry,
     ) -> Result<()> {
         let item = &entry.item;
-        authorize(roots, item)?;
+        let root = authorize(roots, item)?;
         let original = Path::new(&item.path);
         let (stage, trash) = self.paths(id, i, entry)?;
         let from = if matches(&stage, item) { stage } else { trash };
@@ -356,6 +377,9 @@ impl Journal {
                 bail!("原目录已不存在。请按文件清单恢复原目录，再重试 · Original folder missing. Recreate the folder shown in Files and retry.");
             }
             return Err(error).context("无法访问原目录，请核对权限和链接 · Check the original folder's permissions and links");
+        }
+        if root.kind == "model" {
+            model_trash::parent_dir(home, parent, item.dev)?;
         }
         let _held = pin(&from, item)?;
         entry.state = State::Restoring;
@@ -438,6 +462,12 @@ pub fn apply(
     scheduled: bool,
 ) -> Result<Receipt> {
     ensure!(!items.is_empty(), "no files selected");
+    ensure!(
+        items
+            .iter()
+            .all(|item| !item.group_id.starts_with("model-")),
+        "Model files require explicit individual approval"
+    );
     let mut unique = HashSet::new();
     ensure!(
         items.iter().all(|c| unique.insert((c.dev, c.ino))),
@@ -452,12 +482,53 @@ pub fn apply(
             );
         }
     }
+    commit(
+        home,
+        data,
+        settings,
+        items,
+        Selection::Regular {
+            roots: &roots,
+            scheduled,
+        },
+    )
+}
+
+pub(crate) fn move_model(
+    home: &Path,
+    data: &Path,
+    settings: &Settings,
+    approval: &model_trash::Approval,
+) -> Result<Receipt> {
+    commit(
+        home,
+        data,
+        settings,
+        std::slice::from_ref(approval.item()),
+        Selection::Model(approval),
+    )
+}
+
+fn commit(
+    home: &Path,
+    data: &Path,
+    settings: &Settings,
+    items: &[Candidate],
+    selection: Selection<'_>,
+) -> Result<Receipt> {
+    let scheduled = matches!(
+        &selection,
+        Selection::Regular {
+            scheduled: true,
+            ..
+        }
+    );
     let mut journal = Journal::open(data)?;
     let id = Uuid::new_v4().to_string();
     journal.begin(&id, items, scheduled, scan::capacity(home)?.0)?;
     for (i, mut entry) in journal.load(&id)?.1.into_iter().enumerate() {
         let (stage, _) = journal.paths(&id, i, &entry)?;
-        if let Err(error) = journal.move_one(&roots, settings, &stage, &mut entry) {
+        if let Err(error) = journal.move_one(&selection, settings, &stage, &mut entry) {
             if entry.state == State::Pending {
                 entry.state = State::Skipped;
             }
@@ -474,16 +545,57 @@ pub fn apply(
 }
 
 pub fn restore(home: &Path, data: &Path, id: &str) -> Result<Receipt> {
+    restore_selection(home, data, id, None)
+}
+
+/// `index` is the immutable zero-based journal position within this batch.
+/// Paths are always reconstructed from the journal, never supplied by the UI.
+pub fn restore_one(home: &Path, data: &Path, id: &str, index: usize) -> Result<Receipt> {
+    restore_selection(home, data, id, Some(index))
+}
+
+fn restore_selection(
+    home: &Path,
+    data: &Path,
+    id: &str,
+    selected: Option<usize>,
+) -> Result<Receipt> {
     let roots = scan::recovery_roots(home, data)?;
     let journal = Journal::open(data)?;
-    for (i, mut entry) in journal.load(id)?.1.into_iter().enumerate() {
+    let (_, entries) = journal.load(id)?;
+    // The selection is an exact index, never a fallback to the entire batch.
+    // Recheck the same states and identity as the manifest before doing I/O.
+    if let Some(index) = selected {
+        let entry = entries
+            .get(index)
+            .context("找不到该文件记录 · Unknown file position")?;
+        ensure!(
+            !matches!(entry.state, State::Skipped | State::Restored),
+            "该文件已恢复或已跳过 · File already restored or skipped"
+        );
+        let (stage, trash) = journal.paths(id, index, entry)?;
+        ensure!(
+            matches(&stage, &entry.item) || matches(&trash, &entry.item),
+            "文件已移动、更改或无法访问，请重新核对清单 · File moved, changed or inaccessible. Check Files again."
+        );
+    }
+    for (i, mut entry) in entries.into_iter().enumerate() {
+        if selected.is_some_and(|index| index != i) {
+            continue;
+        }
         if matches!(entry.state, State::Skipped | State::Restored) {
             continue;
         }
-        entry.issue = journal
-            .restore_one(&roots, id, i, &mut entry)
-            .err()
-            .map(|e| e.to_string());
+        // Restoring is an intent, not a completed move. Keep the previous
+        // state on failure so even a staged item remains available to retry.
+        let previous = entry.state;
+        match journal.restore_entry(home, &roots, id, i, &mut entry) {
+            Ok(()) => entry.issue = None,
+            Err(error) => {
+                entry.state = previous;
+                entry.issue = Some(error.to_string());
+            }
+        }
         journal.save(id, i, &entry)?;
     }
     journal.receipt(id)

@@ -2,10 +2,10 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   Activity, ChartNoAxesCombined, FolderOpen, HardDrive, History, LoaderCircle,
-  RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles,
+  RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles, Wallet,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, snapshot, syncFailed, useSnapshotSync } from './store'
+import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
 import { stamp, t } from './display'
 import Storage from './Storage.vue'
 import Trends from './Trends.vue'
@@ -16,6 +16,9 @@ import Preferences from './Preferences.vue'
 import Advisor from './Advisor.vue'
 import Analyzer from './Analyzer.vue'
 import Resources from './Resources.vue'
+import CostView from './CostView.vue'
+import CodingInsights from './CodingInsights.vue'
+import { BookOpen } from 'lucide-vue-next'
 import ConfirmDialog from './ConfirmDialog.vue'
 import './app.css'
 
@@ -29,24 +32,28 @@ const pages = computed(() => [
   { title: t('任务临时区', 'Task folders'), icon: FolderOpen, component: Tasks },
   { title: t('整理记录', 'History'), icon: History, component: HistoryView },
   { title: t('定期与偏好', 'Settings'), icon: Settings2, component: Preferences },
+  { title: t('模型成本', 'Model costs'), icon: Wallet, component: CostView },
+  { title: t('AI 编程分析', 'Coding context'), icon: BookOpen, component: CodingInsights },
 ])
+const menuOrder = [0,1,2,10,3,4,5,9,6,7,8]
 const page = ref(0)
 const syncSnapshot = useSnapshotSync()
 const current = computed(() => pages.value[page.value]!)
-async function navigate(index: number) {
+async function navigate(index: number, tool = '') {
   if (index === page.value || question.value || (pending.value && pending.value !== 'refresh')) return
   if (dirty.value && !await ask({
     title: t('放弃未保存的偏好？', 'Discard unsaved changes?'),
     description: t('离开后仍使用上次保存的整理规则。', 'Your previously saved rules will stay in effect.'),
     confirm: t('放弃修改', 'Discard changes'), caution: true,
   })) return
+  reviewTarget.value = index === 0 ? tool : ''
   page.value = index
 }
 function onKey(event: KeyboardEvent) {
   if (!event.metaKey || event.altKey || event.shiftKey || question.value) return
-  if (/^[1-9]$/.test(event.key) || event.key === ',') {
+  if (/^[0-9]$/.test(event.key) || event.key === ',') {
     event.preventDefault()
-    void navigate(event.key === ',' ? 8 : Number(event.key) - 1)
+    void navigate(event.key === ',' ? 8 : event.key === '0' ? 9 : Number(event.key) - 1)
   } else if (event.key === 'r') {
     event.preventDefault()
     if ((page.value <= 1 || page.value === 5) && snapshot.value) void rescan()
@@ -89,12 +96,12 @@ onUnmounted(() => {
         <div>AfterRun<small>{{ t('收工', 'for macOS') }}</small></div>
       </div>
       <nav :aria-label="t('主导航','Main navigation')">
-        <template v-for="(item, index) in pages" :key="index">
+        <template v-for="index in menuOrder" :key="index">
           <h3 v-if="index === 0">{{ t('监测', 'Monitor') }}</h3>
-          <h3 v-if="index === 3">{{ t('分析', 'Inspect') }}</h3>
+          <h3 v-if="index === 10">{{ t('分析', 'Inspect') }}</h3>
           <h3 v-if="index === 6">{{ t('管理', 'Manage') }}</h3>
-          <button :aria-current="index === page ? 'page' : undefined" :title="item.title + '  ⌘' + (index+1)" @click="navigate(index)">
-            <component :is="item.icon" :size="17" />{{ item.title }}
+          <button :aria-current="index === page ? 'page' : undefined" :title="pages[index]!.title + (index < 10 ? '  ⌘' + ((index+1)%10) : '')" @click="navigate(index)">
+            <component :is="pages[index]!.icon" :size="17" />{{ pages[index]!.title }}
             <span v-if="index === 8 && dirty" class="unsaved" />
           </button>
         </template>
@@ -131,7 +138,7 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)" @storage="navigate(0)" />
+      <component v-if="snapshot" :is="current.component" @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)" @storage="navigate(0)" @review-tool="navigate(0, $event)" @analyzer="navigate(3)" @costs="navigate(9)" />
       <div v-else-if="pending" class="empty"><LoaderCircle class="spin" :size="26" />{{ t('正在读取本机记录…', 'Loading local history…') }}</div>
       <div v-else class="empty">
         <CircleAlert :size="32"/><h2>{{ t('无法读取本机数据', 'Unable to read local data') }}</h2>

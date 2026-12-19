@@ -13,11 +13,16 @@ CLI output is JSON and can include local image tags, container names and model p
 
 命令行输出含镜像标签、容器名称和模型路径，分享前请检查隐私信息。
 
+## Separate manual actions · 手动回收
+
+- [Docker image removal](DOCKER-RECOVERY.md) is permanent. Only a strictly verified single dangling image can proceed. No build cache, containers or volumes can be removed. 仅对符合严格条件的单个悬空镜像开放永久删除，不回收缓存、容器或卷。
+- [LM Studio model recovery](MODEL-TRASH.md) explicitly reads a GGUF header before a possible move to Trash. 单独预检会读取 GGUF 头部，仅允许逐个确认合格文件，移入废纸篓后可从整理记录尝试恢复。
+
 ## Docker
 
 AfterRun checks the selected [Docker context](https://docs.docker.com/engine/manage-resources/contexts/) and resolves its Unix socket. It accepts the standard local sockets for Docker Desktop, OrbStack and the default Colima profile, plus the system Docker socket if it resolves to a permitted endpoint. Unknown contexts, sockets owned by another regular user, network endpoints, custom Docker configuration directories and conflicting environment overrides are rejected. The GUI inherits the environment of its launcher. A shell can therefore select a different context from Finder.
 
-The system curl executable has its configuration and proxy environment disabled. It issues two local GETs, first for the engine version and then for the [disk usage report](https://docs.docker.com/reference/cli/docker/system/df/), negotiating Docker Engine API 1.44 through 1.50. No volumes are requested. There is no automatic fallback to another context, no Docker CLI plugin execution, no registry lookup and no prune operation.
+The system curl executable has its configuration and proxy environment disabled. It uses local GETs to check the version, daemon identity and the [disk usage report](https://docs.docker.com/reference/cli/docker/system/df/), negotiating Docker Engine API 1.44 through 1.50. No volumes are requested. There is no automatic fallback to another context, no Docker CLI plugin execution, no registry lookup and no prune operation.
 
 - An image appears as unreferenced only if Docker reports zero references and the [all-container list](https://github.com/moby/moby/blob/v28.3.0/daemon/disk_usage.go) has no matching image ID. Stopped, paused, and created containers count. Expand a row to inspect all tags and the matching container states. Unknown or disagreeing counts need review.
 - Unique image space sums the known size minus known shared layers for those unreferenced images. Unknown sizes contribute nothing to the estimate. Multiple tags do not multiply the image total.
@@ -37,8 +42,8 @@ The scan counts allocated blocks for regular files, including local metadata. To
 
 Ollama grouping reads small manifest files, never the contents of weight blobs. Unmatched blobs can belong to partial downloads or unsupported manifest formats. LM Studio files are grouped by publisher and model folder. Hub revisions are grouped within each repository. Snapshot links are inspected by link text and never followed. Other symlinks and custom model roots are outside this scan.
 
-Expand a row to see up to 12 of its largest files. Hover over a size for the logical file length. Finder actions rebuild the inventory and only reveal freshly validated result paths. For actual removal, use the originating model manager. An unmatched or shared blob is never an instruction to delete it.
+Expand a row to see up to 12 of its largest files. Hover over a size for the logical file length. Finder actions rebuild the inventory and only reveal freshly validated result paths. For unsupported models, use the originating model manager. An unmatched or shared blob is never an instruction to delete it.
 
 按已分配磁盘块统计，包含本地元数据。硬链接和多个模型共用的权重按设备与文件编号去重，单行显示模型所引用的完整文件，不能直接相加。APFS 克隆和压缩也可能影响实际回收量。不会读取权重正文，不跟随快照链接，不扫描自定义模型根目录。未匹配文件可能仍在下载，或属于尚未解析的清单格式。
 
-展开每组可查看最大的 12 个文件，在大小上悬停可查看逻辑长度。访达定位前会重新核对清单。请在原工具中管理模型，勿直接删除共用权重。
+展开每组可查看最大的 12 个文件，在大小上悬停可查看逻辑长度。访达定位前会重新核对清单。其他模型请在原工具中管理，勿直接删除共用权重。

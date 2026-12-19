@@ -20,7 +20,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{Candidate, Group, Scan, Settings};
+use crate::{harnesses, Candidate, Group, Scan, Settings};
 
 const MAX_CANDIDATES: usize = 5_000;
 const MAX_TASK_FILES: usize = 100_000;
@@ -40,7 +40,7 @@ const RULES: &[&str] = &[
     include_str!("../../../rules/chromium.yaml"),
     include_str!("../../../rules/playwright-mcp.yaml"),
 ];
-const CODEX_LOGS: &str = "Library/Logs/com.openai.codex";
+const CODEX_LOGS: &str = harnesses::CODEX_LOGS;
 
 #[derive(Debug, Clone)]
 pub struct Root {
@@ -49,6 +49,14 @@ pub struct Root {
     pub kind: String,
     pub finished_at: Option<i64>,
     members: HashSet<String>,
+}
+
+impl Root {
+    // A preference covers one stable inventory group. The on-disk
+    // .afterrun-keep marker is the separate, recursive directory policy.
+    fn protected_by(&self, settings: &Settings) -> bool {
+        settings.protected_groups.contains(&self.id)
+    }
 }
 
 #[derive(Deserialize)]
@@ -106,26 +114,22 @@ fn cache_spec(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 fn base(home: &Path, key: &str) -> Result<Option<(PathBuf, bool)>> {
-    let (relative, variable) = match key {
-        "codex" => (".codex", Some("CODEX_HOME")),
-        "claude" => (".claude", Some("CLAUDE_CONFIG_DIR")),
-        "codex_desktop" => ("Library/Application Support/Codex", None),
-        "codex_logs" => (CODEX_LOGS, None),
-        "cursor_home" => (".cursor", None),
-        "cursor" => ("Library/Application Support/Cursor", None),
-        "opencode" => (".local/share/opencode", None),
-        "opencode_cache" => (".cache/opencode", None),
-        "gemini" => (".gemini", None),
-        _ => {
-            let id = if key == "playwright" {
-                "playwright-browsers"
-            } else {
-                key
-            };
-            let (_, _, location) =
-                cache_spec(id).with_context(|| format!("Unknown inventory base {key}"))?;
-            (location, None)
-        }
+    let variable = match key {
+        "codex" => Some("CODEX_HOME"),
+        "claude" => Some("CLAUDE_CONFIG_DIR"),
+        _ => None,
+    };
+    let relative = if let Some(location) = harnesses::yaml_base(key) {
+        location
+    } else {
+        let id = if key == "playwright" {
+            "playwright-browsers"
+        } else {
+            key
+        };
+        let (_, _, location) =
+            cache_spec(id).with_context(|| format!("Unknown inventory base {key}"))?;
+        location
     };
     let default = home.join(relative);
     if let Some(value) = variable.and_then(env::var_os).filter(|s| !s.is_empty()) {
@@ -219,6 +223,33 @@ fn catalog(home: &Path, data: &Path) -> Result<Vec<Entry>> {
         }
     }
 
+    // Additional harnesses contribute only to disk accounting. They never
+    // pass through cache_spec or the two diagnostic log authorizations.
+    for &harnesses::Preset(id, label, locations) in harnesses::READ_ONLY {
+        for &(suffix, category, relative) in locations {
+            let group = format!("harness-{id}-{suffix}");
+            let path = home.join(relative);
+            ensure!(
+                ids.insert(group.clone())
+                    && clean_absolute(&path)
+                    && path.starts_with(home)
+                    && path != home,
+                "Invalid harness inventory group {group}"
+            );
+            entries.push(Entry {
+                tool: label.into(),
+                category: category.into(),
+                root: Root {
+                    id: group,
+                    path,
+                    kind: "readonly".into(),
+                    finished_at: None,
+                    members: HashSet::new(),
+                },
+            });
+        }
+    }
+
     for task in crate::tasks::tasks(data)? {
         let path = data.join("scratch").join(&task.id);
         ensure!(
@@ -261,6 +292,22 @@ pub(crate) fn roots(home: &Path, data: &Path, items: &[Candidate]) -> Result<Vec
     Ok(roots)
 }
 
+// These roots never enter catalog(), roots() or the scheduler. The only
+// writers are the explicitly confirmed model action and journal recovery.
+pub(crate) fn model_roots(home: &Path) -> [Root; 2] {
+    [
+        ("model-lmstudio", ".lmstudio/models"),
+        ("model-lmstudio-legacy", ".cache/lm-studio/models"),
+    ]
+    .map(|(id, path)| Root {
+        id: id.into(),
+        path: home.join(path),
+        kind: "model".into(),
+        finished_at: None,
+        members: HashSet::new(),
+    })
+}
+
 // A shell override is never a write target. Recovery still needs the
 // original default path if the environment has changed since the move.
 pub(crate) fn recovery_roots(home: &Path, data: &Path) -> Result<Vec<Root>> {
@@ -273,6 +320,7 @@ pub(crate) fn recovery_roots(home: &Path, data: &Path) -> Result<Vec<Root>> {
         finished_at: None,
         members: HashSet::new(),
     });
+    result.extend(model_roots(home));
     Ok(result)
 }
 
@@ -486,6 +534,7 @@ pub fn authorized(root: &Root, file: &Path) -> bool {
     }
     match root.kind.as_str() {
         "dev" | "browser" => cache_entry(root, relative),
+        "model" => crate::model_trash::authorized(relative),
         "log" => match root.id.as_str() {
             "codex-desktop-logs" => root.path.ends_with(CODEX_LOGS) && codex_log(relative),
             "claude-debug" => {
@@ -599,7 +648,12 @@ fn eligible(
 /// Re-open the parent directory without following links and re-read the
 /// current leaf metadata. The transaction still verifies inode and open use.
 pub fn allowed(root: &Root, file: &Path, settings: &Settings, id: &str) -> bool {
-    if !authorized(root, file) || (root.kind == "task" && !root.members.contains(id)) {
+    // Recheck current preferences even for an otherwise valid old preview.
+    // Recovery only calls authorized(), so it can still restore saved files.
+    if root.protected_by(settings)
+        || !authorized(root, file)
+        || (root.kind == "task" && !root.members.contains(id))
+    {
         return false;
     }
     let Some(parent) = file.parent().and_then(|p| unprotected_parent(root, p).ok()) else {
@@ -703,7 +757,7 @@ fn unprotected_parent(root: &Root, parent: &Path) -> io::Result<File> {
 
 // Open each directory without following links. Use descriptor-relative calls
 // below the root so an intervening rename cannot redirect the traversal.
-fn directory(path: &Path) -> io::Result<File> {
+pub(crate) fn directory(path: &Path) -> io::Result<File> {
     let mut folder = File::open("/")?;
     for component in path.components() {
         match component {
@@ -717,7 +771,7 @@ fn directory(path: &Path) -> io::Result<File> {
     Ok(folder)
 }
 
-fn child_dir(parent: RawFd, name: &CStr) -> io::Result<File> {
+pub(crate) fn child_dir(parent: RawFd, name: &CStr) -> io::Result<File> {
     use std::os::unix::io::FromRawFd;
     // SAFETY: parent outlives the call, name is NUL-terminated, no creation.
     let fd = unsafe {
@@ -798,7 +852,7 @@ impl Drop for Listing {
     }
 }
 
-fn fingerprint(file: &Candidate, mode: u32, ctime: i64, ctime_nsec: i64) -> String {
+pub(crate) fn fingerprint(file: &Candidate, mode: u32, ctime: i64, ctime_nsec: i64) -> String {
     let mut hash = Sha256::new();
     hash.update(file.group_id.as_bytes());
     hash.update([0]);
@@ -831,7 +885,7 @@ struct Walker<'a> {
     limited: bool,
     // Pairs of result group index and its provisional manual-only files.
     manual: Vec<(usize, Vec<Candidate>)>,
-    capture: Option<HashSet<String>>,
+    capture: Option<Vec<Candidate>>,
 }
 
 impl Walker<'_> {
@@ -892,7 +946,7 @@ impl Walker<'_> {
             if members.len() >= MAX_TASK_FILES {
                 self.limited = true;
             } else {
-                members.insert(candidate.id);
+                members.push(candidate);
             }
             return;
         }
@@ -980,7 +1034,10 @@ impl Walker<'_> {
         };
         let mut path = root.path.clone();
         let start = self.result.candidates.len();
-        let excluded = root.kind == "readonly"
+        // Walk protected roots to account for their bytes and claim their
+        // directory identities before processing a less specific parent.
+        let excluded = root.protected_by(self.settings)
+            || root.kind == "readonly"
             || root.id == "dev-pip-wheels"
             || (root.kind == "dev" && !self.settings.dev_cache)
             || (root.kind == "browser" && !self.settings.browser_cache)
@@ -1067,10 +1124,10 @@ fn new_walker(settings: &Settings, free: u64, total: u64) -> Walker<'_> {
 
 /// Freeze the metadata identities, never file bodies, of the files present
 /// at finish. Copying an old tree in later cannot inherit this authorization.
-pub(crate) fn capture_task(path: &Path, id: &str) -> Result<HashSet<String>> {
+pub(crate) fn capture_task(path: &Path, id: &str) -> Result<Vec<Candidate>> {
     let settings = Settings::default();
     let mut walker = new_walker(&settings, 0, 0);
-    walker.capture = Some(HashSet::new());
+    walker.capture = Some(Vec::new());
     walker.group(Entry {
         root: Root {
             id: format!("task-{id}"),
@@ -1094,7 +1151,22 @@ pub(crate) fn capture_task(path: &Path, id: &str) -> Result<HashSet<String>> {
 }
 
 pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
-    let entries = catalog(home, data)?;
+    let mut entries = catalog(home, data)?;
+    // Extra folders run after built-ins and never enter roots() or recovery.
+    crate::custom::validate(&settings.harness_roots)?;
+    for (id, relative) in &settings.harness_roots {
+        entries.push(Entry {
+            root: Root {
+                id: format!("custom-{id}"),
+                path: home.join(relative),
+                kind: "readonly".into(),
+                finished_at: None,
+                members: HashSet::new(),
+            },
+            tool: format!("+ {id}"),
+            category: "state".into(),
+        });
+    }
     let (free, total) = capacity(home).context("Cannot read home volume capacity")?;
     let mut walker = new_walker(settings, free, total);
     // Bound the live manifest set to one eligible task, even on Macs that
@@ -1102,6 +1174,7 @@ pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
     let registry = crate::tasks::open(data)?;
     for mut entry in entries {
         if settings.scratch
+            && !entry.root.protected_by(settings)
             && entry.root.finished_at.is_some_and(|at| {
                 at <= walker.result.at - 86_400 * i64::from(settings.retention_days.max(1))
             })
