@@ -2,6 +2,30 @@
 
 Observed on 19 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.2.0 · Tools, analysis and opt-in AI
+
+The mounted DMG reported version 0.2.0. Its application and the extracted arm64 CLI passed local signature verification. Both archives matched the build manifest. The packaged CLI matched the signed release executable, SHA-256 `78205d66dbd00ab3a7990a2d2c7b45a71f1112454a098a1d49544f94fffee992`. The build completed Rust formatting and release Clippy with warnings denied, Vue type checking, Vite bundling and native linking.
+
+| Manual check | Observation |
+| --- | --- |
+| Scan a dedicated home with seven cache types and two diagnostic logs | Nine selectable files, 37,748,736 bytes out of 61,865,984 bytes tracked. Worktrees, browser downloads, pip wheels and unrecognized entries stayed out of the selection. |
+| Make the sample schedule overdue, run twice, then restore | Only two logs moved, 12,582,912 bytes. No second batch was due. Both files were restored. No developer or browser cache moved. |
+| Explicitly select a Go build entry and a Chromium HTTP entry | Both moved, 5,242,880 bytes. Both restored. Zero outstanding items across the two successful batches. |
+| After a fresh preview, add a Go directory keep marker, a Chromium singleton lock and an Xcode module lock | All three requested moves were refused. A new preview excluded the three entries. |
+| Inspect Downloads at 100 MB, then allow comparison | Large-file inventory returned four entries and read zero content bytes. Duplicate mode read 529,530,880 bytes and returned exactly the identical pair. A different file of the same length, a hard link and protected paths did not join that group. |
+| Inspect the local OrbStack engine | Engine API 1.50 reported four images, three running containers, one unreferenced image and eight cache records at observation time. A TCP override was rejected. No Docker state changed. |
+| List a local GGUF and two sample Ollama manifests pointing at one blob | Three model rows, 495,603,712 allocated bytes total. Shared 4,194,304 bytes counted once. No missing entries. |
+| Confirm a local Chat Completions request to a dedicated Ollama service | Qwen2.5 0.5B Instruct returned real output. An earlier free-text answer misread the disk size. Cleanup now accepts only recognized candidate names in the returned order and fills amounts and rules locally. A changed port invalidated confirmation. Growth analysis was also exercised. |
+| Read the process report | System memory, pressure, swap and process rows were available. No exit request was sent. |
+
+The packaged desktop showed all five tools in [Developer caches](images/development.png). Its [duplicate report](images/duplicates.png) correctly showed two pairs. In this separate sample home the copies of the hard-linked pair were independent files with different inodes. The CLI home retained the original hard link, so it reported one pair.
+
+The desktop returned [a local recommendation](images/advice.png) via Ollama. It reported 19.9 MB eligible for developer caches and 5.24 MB for browser caches. The local model tab showed 496 MB total, including 4.19 MB shared by two model rows.
+
+With explicit permission, the CLI used the same native advice path as the desktop for four live DeepSeek Flash requests. Only synthetic data was used, including a simulated 24-hour baseline and a sample disk of 256 GB with 40 GB free. Growth reported +8.39 MB for Codex and +2.10 MB for Go. Cleanup ranked Codex, Cargo and npm. Schedule returned a daily scan, 14-day file retention and 20 GB alert. The reply confused file retention with trend history, so the final prompt distinguishes them. The packaged CLI then requested the revised plan. It suggested weekly scans, 14 days and 20 GB. The isolated schedule remained daily before and after the request. No model setting was applied. The final [desktop preview](images/deepseek.png) showed the DeepSeek endpoint, prefilled Flash model and exact tool summary with an empty key field and disabled send button. Cloud key entry in the desktop, OpenAI and arbitrary compatible providers were not exercised. Missing cloud input and a key flag on loopback were refused. A growth request without history was blocked before sending.
+
+Ranking quality and free-text growth and schedule advice depend on the chosen model. Sample measurements indicate scope and observed behavior, not a guaranteed amount of reclaimed space.
+
 ## 0.1.1 · Upgrade, cleanup and recovery
 
 The release archive contained the same arm64 CLI used for these manual checks. Its SHA-256 digest was `f70a182f0a6ea11ab7f59218a3be6a8c04aed15173309a0bf5277c667e2ef983`. The DMG and CLI matched the package manifest. The mounted app reported 0.1.1 and passed local signature verification. Both binaries use ad-hoc signing.
