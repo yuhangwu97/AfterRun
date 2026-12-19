@@ -28,7 +28,9 @@ export interface SchedulePreview {
   protected: number; warnings: string[]; skipped_restored: number; manual_bytes: number
 }
 export interface Candidate { id: string; group_id: string; path: string; bytes: number; modified: number }
-export interface Group { id: string; tool: string; category: string; path: string; kind: 'readonly'|'log'|'task'|'dev'|'browser'; files: number; bytes: number; eligible: number }
+export interface Usage { kind: string; bytes: number; files: number; older_bytes: number; largest: number; modified: number }
+export interface UsageFiles { files: {id: string; name: string; bytes: number; modified: number}[]; truncated: boolean; skipped: number }
+export interface Group { id: string; tool: string; category: string; path: string; kind: 'readonly'|'log'|'task'|'dev'|'browser'; files: number; bytes: number; eligible: number; usage?: Usage[] }
 export interface Scan { id: string; at: number; groups: Group[]; candidates: Candidate[]; warnings: string[]; manual_truncated: boolean; free: number; total: number }
 export interface Task { id: string; name: string; path: string; created_at: number; finished_at: number|null }
 export interface EntryInfo { path: string; bytes: number; state: 'skipped'|'restored'|'staged'|'trash'|'unavailable'; trash_name: string|null }
@@ -41,6 +43,8 @@ export interface Snapshot { runs:ScheduleRun[]; home: string; settings: Settings
 export const api = {
   state: () => invoke<Snapshot>('state'),
   scan: () => invoke<Snapshot>('scan'),
+  usageFiles: (scanId: string, groupId: string, kind: string) => invoke<UsageFiles>('usage_files', {scanId, groupId, kind}),
+  revealUsageFile: (scanId: string, id: string) => invoke<void>('reveal_usage_file', {scanId, id}),
   configure: (settings: Settings, expected: Settings) => invoke<Snapshot>('configure',{settings,expected}),
   protect: (scanId:string,groupId:string) => invoke<Snapshot>('protect_group',{scanId,groupId}),
   schedulePreview: (settings: Settings) => invoke<SchedulePreview>('schedule_preview',{settings}),

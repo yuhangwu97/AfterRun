@@ -184,6 +184,20 @@ async fn reveal_analysis(path: String) -> Reply<()> {
 }
 
 #[tauri::command]
+async fn usage_files(
+    scan_id: String,
+    group_id: String,
+    kind: String,
+) -> Reply<afterrun_core::UsageFiles> {
+    worker(move || locked(|e| e.usage_files(&scan_id, &group_id, &kind))).await
+}
+
+#[tauri::command]
+async fn reveal_usage_file(scan_id: String, id: String) -> Reply<()> {
+    worker(move || locked(|e| e.reveal_usage_file(&scan_id, &id))).await
+}
+
+#[tauri::command]
 async fn scan(app: AppHandle) -> Reply<Snapshot> {
     worker(move || {
         locked(|e| {
@@ -521,6 +535,8 @@ fn main() {
             reveal_model,
             analyze_disk,
             reveal_analysis,
+            usage_files,
+            reveal_usage_file,
             state,
             scan,
             configure,

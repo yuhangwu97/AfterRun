@@ -1,4 +1,4 @@
-# AfterRun 0.5.1 · Architecture review / 架构复核
+# AfterRun 0.6.0 · Architecture review / 架构复核
 
 **What does a finished coding task leave behind?** The storage report measures what grew, Agent checkup flags configuration that needs attention, and a task manifest records which temporary files belong to a run. A forecast, a model response or an unreferenced resource cannot authorize cleanup.
 

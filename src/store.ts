@@ -148,10 +148,22 @@ export function useSnapshotSync() {
   return request
 }
 
+export const scanSeconds = ref(0)
 export function rescan() {
   return run('scan', async () => {
-    accept(await api.scan())
-    announce(t('扫描完成', 'Scan complete'))
+    const start = performance.now()
+    scanSeconds.value = 0
+    const timer = window.setInterval(() => { scanSeconds.value = Math.floor((performance.now() - start) / 1000) }, 1000)
+    try {
+      const next = await api.scan()
+      accept(next)
+      const files = (next.latest?.groups ?? []).reduce((n,group) => n + group.files,0)
+      const count = files.toLocaleString()
+      const seconds = ((performance.now()-start)/1000).toFixed(1)
+      announce(t('已统计 ' + count + ' 个文件 · ' + seconds + ' 秒', count + (files === 1 ? ' file counted · ' : ' files counted · ') + seconds + ' s'))
+    } finally {
+      window.clearInterval(timer)
+    }
   })
 }
 

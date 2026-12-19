@@ -8,6 +8,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "usage_files.rs"]
+mod usage_files;
+pub use usage_files::UsageFiles;
+
 pub(crate) fn private_dir(path: &Path) -> Result<()> {
     match fs::DirBuilder::new().mode(0o700).create(path) {
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e.into()),

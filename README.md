@@ -21,6 +21,10 @@ AfterRun shows how much space Codex, Claude Code, Cursor and other coding tools 
 
 <p align="center">macOS 13+ · English and Simplified Chinese · No account or telemetry · <a href="LICENSE">Apache 2.0</a></p>
 
+## Gigabytes on disk and nothing to clean?
+
+Open **Storage → Breakdown**. Separate Codex databases from conversations and visualizations, or compare Antigravity task data with its history. Check the largest item and how many bytes have been unchanged for 30 days. **View largest files** lists up to 20 names in a category and lets you reveal a file in Finder. You can investigate [protected data](docs/RULES.md#inventory) without granting permission to remove it.
+
 ## Meet Agent checkup
 
 [See a sample checkup](docs/images/checkup-en.png) · [What AfterRun checks](docs/CODING-INSIGHTS.md)
@@ -43,7 +47,7 @@ With multiple categories, you can choose **Prioritize with AI**. You see the exa
 
 ## Build on macOS
 
-**0.5.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. The [local build](docs/VERIFICATION.md) used Rust 1.95 on Apple Silicon.
+**0.6.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. The [local build](docs/VERIFICATION.md) used Rust 1.95 on Apple Silicon.
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -59,7 +63,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.5.1 shares the storage format used in 0.3.0 and 0.4.0. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.6.0 shares the storage format used in 0.3.0 and 0.4.0. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 

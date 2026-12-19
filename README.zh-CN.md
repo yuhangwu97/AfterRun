@@ -21,6 +21,10 @@ Codex、Claude Code、Cursor 各占了多少空间？哪些目录还在长？收
 
 <p align="center">macOS 13 及以上 · 简体中文和英文 · 无需账号 · 无遥测 · <a href="LICENSE">Apache 2.0 开源</a></p>
 
+## 明明占了几 GB，为什么没有可整理文件？
+
+点 **空间概览 → 占用分析**。例如，Codex 的数据库、会话、图片和可视化文件可能都很大。收工会按目录和用途分别统计，列出最大文件的大小和 30 天未改动的容量。点 **查看大文件**，可在本机查看该分类的前 20 个文件名并在访达中定位。即使没有可整理文件，也能找到占用来源。[查看样本截图](docs/images/usage-zh.png) · [了解统计与保护范围](docs/RULES.md#中文)
+
 ## 先给助手做次体检
 
 [查看助手体检实机截图](docs/images/checkup-zh.png) · [了解体检范围](docs/CODING-INSIGHTS.md)
@@ -43,7 +47,7 @@ Codex、Claude Code、Cursor 各占了多少空间？哪些目录还在长？收
 
 ## 在 Mac 上安装
 
-当前为 **0.5.1 预览版**。使用 macOS 13 或更高版本，准备好 Xcode 命令行工具、Rust 和 Cargo、Node.js 22.12+ 及 Corepack。请用普通账号构建。[本机验收](docs/VERIFICATION.md)使用 Apple Silicon 和 Rust 1.95。
+当前为 **0.6.0 预览版**。使用 macOS 13 或更高版本，准备好 Xcode 命令行工具、Rust 和 Cargo、Node.js 22.12+ 及 Corepack。请用普通账号构建。[本机验收](docs/VERIFICATION.md)使用 Apple Silicon 和 Rust 1.95。
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -59,7 +63,7 @@ open target/packages
 <details>
 <summary>从旧版本升级</summary>
 
-请同步更新桌面端和命令行工具，再重新扫描。0.5.1 沿用 0.3.0 和 0.4.0 的数据格式。从 0.2.0 升级时，首次成功保存偏好、保护分组或添加目录会将本机数据库升级到 schema 3，旧版将无法打开。
+请同步更新桌面端和命令行工具，再重新扫描。0.6.0 沿用 0.3.0 和 0.4.0 的数据格式。从 0.2.0 升级时，首次成功保存偏好、保护分组或添加目录会将本机数据库升级到 schema 3，旧版将无法打开。
 
 从 0.1.0 升级会清除旧扫描预览，保留任务、趋势、偏好和恢复记录。升级后 0.1.0 无法再打开该数据目录。旧版已结束的任务仍受保护，如需开放整理，请核对文件、撤回标记并重新结束任务。
 

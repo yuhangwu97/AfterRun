@@ -14,6 +14,15 @@ const names: Record<string, [string, string]> = {
   downloads: ['下载缓存', 'Downloads'],
   state: ['本地数据', 'Local data'],
   temp: ['临时数据', 'Temporary files'],
+  brain: ['任务资料 · brain', 'Task data · brain'],
+  database: ['数据库与辅助文件', 'Databases & sidecars'],
+  archive: ['归档会话', 'Archived conversations'],
+  visualizations: ['可视化产物', 'Visualizations'],
+  artifacts: ['生成产物', 'Artifacts'],
+  images: ['图片与截图', 'Images & screenshots'],
+  attachments: ['附件', 'Attachments'],
+  skills: ['技能', 'Skills'],
+  plugins: ['插件', 'Plugins'],
 }
 export const categoryName = (key: string) => names[key] ? t(...names[key]) : key
 const hues: Record<string, string> = {

@@ -20,7 +20,7 @@ AfterRun runs with the current user's permissions. It never needs root or a priv
 
 - [Persistent protection](docs/RULES.md#persistent-group-protection) excludes one group ID from manual and scheduled moves. The group remains visible in usage totals. Related groups, including groups nested under the same path, remain independent. Changing protection replaces any existing inventory and invalidates its old scan ID. The mover rechecks the saved list. Protection never blocks recovery.
 - Use **Preview impact** or `afterrun schedule-preview` to check today's potential automatic scope. The preview saves no preferences or scan record and never moves files. It cannot authorize a later move. A positive estimate can appear even when automatic cleanup is disabled or a warning would block it. Actual runs check again. The separate `run-due` command can move files.
-- AfterRun 0.3.0 through 0.5.1 read 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
+- AfterRun 0.3.0 through 0.6.0 read 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
 
 ### Optional read-only reports
 
@@ -89,7 +89,7 @@ Please use a private security report on GitHub when available. Otherwise ask the
 
 - [持久分组保护](docs/RULES.md#持久分组保护)按分组编号排除手动与自动移动，继续统计占用。路径嵌套的不同分组各自生效。保护变更保存后，已有清单会被替换，旧扫描编号作废。执行时再次检查保护名单。历史恢复仍可使用。
 - “试算影响”或 `afterrun schedule-preview` 仅估算当前符合条件的范围，不保存偏好、不写扫描记录、不移动文件，也不授权未来操作。关闭自动整理或出现扫描警告时仍可能看到非零估算。实际执行前会重新检查。另一个命令 `afterrun run-due` 可能移动文件。
-- 0.3.0 至 0.5.1 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
+- 0.3.0 至 0.6.0 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
 
 ### 按需操作与模型外发
 

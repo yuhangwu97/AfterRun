@@ -221,7 +221,13 @@ impl Store {
             .0
             .query_row("SELECT payload FROM inventory WHERE id=1", [], |r| r.get(0))
             .optional()?;
-        Ok(text.as_deref().map(serde_json::from_str).transpose()?)
+        let mut latest: Option<Scan> = text.as_deref().map(serde_json::from_str).transpose()?;
+        if let Some(scan) = &mut latest {
+            // Older inventories offered zero-block files. Their removal from
+            // the preview leaves group file counts and eligible bytes intact.
+            scan.candidates.retain(|item| item.bytes > 0);
+        }
+        Ok(latest)
     }
 
     pub fn points(&self) -> Result<Vec<Point>> {

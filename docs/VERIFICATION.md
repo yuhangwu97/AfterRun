@@ -2,6 +2,20 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.6.0 · Storage breakdown
+
+On Apple Silicon, the 0.6.0 DMG mounted read-only. Both the application and its copy passed deep strict ad-hoc signature checks. The CLI from the archive matched the built executable, SHA-256 `4ffb07cc025764a39e73e9cc33b50b7179b21f0738f4140b8ac5947ad67a37d5`. Archive checksums, Rust formatting, release Clippy with warnings denied, Vue type checking, Vite bundling and native linking passed.
+
+| Manual check | Result |
+| --- | --- |
+| Open a 0.5.1 sample inventory with an empty log and a 6 MiB log | The old scan contained both files. The new reader showed only the allocated log at the same timestamp. Schedule preview counted one file and 6,291,456 bytes. |
+| Open another old profile with just one eligible, zero-block log | No files were offered on upgrade, schedule preview or rescan. The file still counted in the inventory. Cleanup advice declined the empty batch and the model ledger stayed at zero requests. |
+| Open the desktop breakdown with synthetic tool folders | The Antigravity sample showed 40 MiB in task data and 8 MiB in conversations. The Codex sample separated a database sidecar, visualizations, archives, diagnostic logs and other outputs. The log review opened with nothing selected. |
+| List the largest files in the sample task category | The [local sample](images/usage-zh.png) showed a 40 MiB file. Its allocation also appeared under 30 days unchanged. File contents were not read. |
+| Reveal a sample file in Finder | AfterRun hid the names when the window lost focus. The final selection in Finder was not inspected. |
+| Follow local advice and review duplicate MCP names | Returning from storage details restored the advice view. The shared-name filter showed exactly two of three sample declarations. |
+| Upgrade the installed 0.5.1 app and rescan on this Mac | The zero-byte suggestion disappeared before the rescan. The new breakdown matched both the file count and allocated bytes of the inventory. The schedule stayed manual. No personal files were moved and no model was contacted. |
+
 ## 0.5.1 · Agent checkup and safer cleanup
 
 The Apple Silicon disk image mounted read-only and identified itself as 0.5.1. Both the mounted app and its copy passed deep strict ad-hoc signature checks. Both distribution archives matched the checksum manifest. The extracted CLI signature verified and its SHA-256 matched the release binary, `9d8cd6da9537e7966d2f5d934b71903ba2a863fbe1d10b7a1626e3847cbf4642`. Rust formatting, release Clippy with warnings denied, Vue type checking, Vite bundling and the native build passed.

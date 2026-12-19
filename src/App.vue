@@ -5,7 +5,7 @@ import {
   RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles, Wallet,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
+import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, scanSeconds, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
 import { stamp, t } from './display'
 import Storage from './Storage.vue'
 import Trends from './Trends.vue'
@@ -27,7 +27,7 @@ import './app.css'
 const tools = 'codex claude code cursor opencode gemini aider cline roo kilo continue windsurf github copilot amp qwen goose droid pi openclaw kiro antigravity trae zed junie crush hermes kimi mistral vibe codebuddy iflow qoder devin openhands auggie'
 const routes = [
   { zh: '空间概览', en: 'Storage', icon: HardDrive, component: Storage,
-    keywords: tools + ' 磁盘 空间占用 清理 整理 文件 扫描 日志 开发缓存 浏览器 disk space cleanup scan logs caches npm cargo node rust go python pip xcode playwright chromium' },
+    keywords: tools + ' 磁盘 空间占用 占用分析 清理 整理 文件 扫描 日志 开发缓存 浏览器 disk space breakdown cleanup scan logs caches npm cargo node rust go python pip xcode playwright chromium' },
   { zh: '增长趋势', en: 'Trends', icon: ChartNoAxesCombined, component: Trends,
     keywords: '增长 空间预测 历史 低空间 预警 磁盘 可用空间 disk space forecast growth budget alert' },
   { zh: '后台进程', en: 'Processes', icon: Activity, component: Processes,
@@ -63,9 +63,10 @@ const switching = ref(false)
 const blocked = computed(() => !!question.value || (!!pending.value && pending.value !== 'refresh'))
 const page = ref(0)
 const startWithCheckup = ref(false)
+const startWithUsage = ref('')
 const syncSnapshot = useSnapshotSync()
 const current = computed(() => pages.value[page.value]!)
-async function navigate(index: number, tool = '') {
+async function navigate(index: number, tool = '', usage = '') {
   switching.value = false
   if (index === page.value || blocked.value) return
   if (dirty.value && !await ask({
@@ -75,6 +76,7 @@ async function navigate(index: number, tool = '') {
   })) return
   reviewTarget.value = index === 0 ? tool : ''
   startWithCheckup.value = index === 5 && tool === 'checkup'
+  startWithUsage.value = index === 0 ? usage : ''
   page.value = index
 }
 function onKey(event: KeyboardEvent) {
@@ -156,7 +158,8 @@ onUnmounted(() => {
       <header data-tauri-drag-region>
         <h1>{{ current.title }}</h1>
         <div class="actions" v-if="(page <= 1 || page === 5) && snapshot">
-          <small v-if="scan">{{ t('上次扫描 ', 'Last scan ') }}{{ stamp(scan.at, true) }}</small>
+          <small v-if="pending==='scan' && scanSeconds">{{ t('正在统计文件大小 · ', 'Measuring files · ') }}{{ scanSeconds }}{{ t(' 秒',' s') }}</small>
+          <small v-else-if="scan">{{ t('上次扫描 ', 'Last scan ') }}{{ stamp(scan.at, true) }}</small>
           <button v-if="scan || page === 1" :disabled="!!pending" @click="rescan" title="⌘R">
             <LoaderCircle v-if="pending === 'scan'" class="spin" /><RotateCw v-else-if="scan"/><ScanLine v-else/>
             {{ pending === 'scan' ? t('扫描中', 'Scanning') : scan ? t('重新扫描','Rescan') : t('开始扫描','Scan') }}
@@ -176,7 +179,8 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup } : {}"
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup } : page === 0 ? { startWithUsage } : {}"
+        @usage="navigate(0, '', $event)"
         @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)"
         @checkup-advice="navigate(5, 'checkup')" @checkup="navigate(10)" @storage="navigate(0)"
         @review-tool="navigate(0, $event)" @analyzer="navigate(3)" @costs="navigate(9)" />

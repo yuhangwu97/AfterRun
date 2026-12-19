@@ -20,7 +20,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{harnesses, Candidate, Group, Scan, Settings};
+use crate::{harnesses, usage, Candidate, Group, Scan, Settings};
 
 const MAX_CANDIDATES: usize = 5_000;
 const MAX_TASK_FILES: usize = 100_000;
@@ -634,7 +634,10 @@ fn eligible(
         "task" => settings.scratch && root.finished_at.is_some_and(|at| at > 0 && at <= cutoff),
         _ => false,
     };
+    // Use the same allocation measure as the scan. Zero-block files still
+    // count toward inventory and task manifests, but moving them saves no space.
     enabled
+        && stat.st_blocks > 0
         && stat.st_mode & libc::S_IFMT == libc::S_IFREG
         && stat.st_nlink == 1
         && stat.st_uid == unsafe { libc::geteuid() }
@@ -903,6 +906,7 @@ struct Walker<'a> {
     // Pairs of result group index and its provisional manual-only files.
     manual: Vec<(usize, Vec<Candidate>)>,
     capture: Option<Vec<Candidate>>,
+    largest: Option<usage::Largest>,
 }
 
 impl Walker<'_> {
@@ -922,18 +926,46 @@ impl Walker<'_> {
         let bytes = (stat.st_blocks.max(0) as u64).saturating_mul(512);
         group.files += 1;
         group.bytes = group.bytes.saturating_add(bytes);
-        if excluded {
-            return;
-        }
-        if self.capture.is_some() {
+        if let Some(largest) = &mut self.largest {
+            if bytes == 0 || usage::classify(group, &root.path, path) != largest.kind {
+                return;
+            }
             if stat.st_nlink != 1
+                || stat.st_uid != unsafe { libc::geteuid() }
+                || stat.st_flags & 0x4000_0000 != 0
+                || path.to_str().is_none()
+            {
+                self.skipped += 1;
+                return;
+            }
+            if largest
+                .rows
+                .last()
+                .is_some_and(|f| largest.rows.len() == 20 && bytes < f.bytes)
+            {
+                largest.more = true;
+                return;
+            }
+        } else if self.capture.is_some() {
+            if excluded
+                || stat.st_nlink != 1
                 || stat.st_uid != unsafe { libc::geteuid() }
                 || !authorized(root, path)
             {
                 return;
             }
-        } else if !eligible(root, path, self.settings, stat, self.result.at, dir) {
-            return;
+        } else {
+            usage::record(
+                group,
+                &root.path,
+                path,
+                bytes,
+                stat.st_mtime,
+                self.result.at,
+            );
+            if excluded || !eligible(root, path, self.settings, stat, self.result.at, dir) {
+                return;
+            }
         }
         if matches!(root.kind.as_str(), "dev" | "browser")
             && self.result.candidates.len() >= MAX_CANDIDATES
@@ -959,6 +991,10 @@ impl Walker<'_> {
             stat.st_ctime,
             stat.st_ctime_nsec,
         );
+        if let Some(largest) = &mut self.largest {
+            largest.record(candidate);
+            return;
+        }
         if let Some(members) = &mut self.capture {
             if members.len() >= MAX_TASK_FILES {
                 self.limited = true;
@@ -988,6 +1024,9 @@ impl Walker<'_> {
         excluded: bool,
     ) -> io::Result<()> {
         let meta = dir.metadata()?;
+        if self.largest.is_some() && meta.uid() != unsafe { libc::geteuid() } {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         if !self.seen.insert((meta.dev(), meta.ino())) {
             return Ok(());
         }
@@ -1008,6 +1047,17 @@ impl Walker<'_> {
             // Never descend into an unrelated mounted volume, symlink or device.
             if stat.st_dev as u64 != meta.dev() {
                 continue;
+            }
+            if depth == 0 && stat.st_mode & libc::S_IFMT == libc::S_IFDIR {
+                if let Some(largest) = &self.largest {
+                    let kind = name
+                        .to_str()
+                        .ok()
+                        .and_then(|part| usage::directory_kind(group, part));
+                    if kind.is_some_and(|k| k != largest.kind) {
+                        continue;
+                    }
+                }
             }
             path.push(OsStr::from_bytes(name.to_bytes()));
             match stat.st_mode & libc::S_IFMT {
@@ -1061,6 +1111,7 @@ impl Walker<'_> {
             files: 0,
             bytes: 0,
             eligible: 0,
+            usage: Vec::new(),
         };
         let mut path = root.path.clone();
         let start = self.result.candidates.len();
@@ -1071,6 +1122,7 @@ impl Walker<'_> {
             self.skipped += 1;
         }
         if group.files != 0 {
+            group.usage.sort_by_key(|row| std::cmp::Reverse(row.bytes));
             // Keep the global preview limit from suppressing eligible logs or
             // finished tasks when a large developer cache is enumerated first.
             if matches!(root.kind.as_str(), "dev" | "browser")
@@ -1140,6 +1192,7 @@ fn new_walker<'a>(home: &'a Path, settings: &'a Settings, free: u64, total: u64)
         limited: false,
         manual: vec![],
         capture: None,
+        largest: None,
     }
 }
 
@@ -1171,7 +1224,7 @@ pub(crate) fn capture_task(home: &Path, path: &Path, id: &str) -> Result<Vec<Can
     walker.capture.context("Manifest unavailable")
 }
 
-pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
+fn inventory_entries(home: &Path, data: &Path, settings: &Settings) -> Result<Vec<Entry>> {
     let mut entries = catalog(home, data)?;
     // Extra folders run after built-ins and never enter roots() or recovery.
     crate::custom::validate(&settings.harness_roots)?;
@@ -1188,6 +1241,67 @@ pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
             category: "state".into(),
         });
     }
+    Ok(entries)
+}
+
+// Resolve the selected group again from the same inventory rules. The caller
+// supplies a saved group, never a path from a webview. Just as in a scan, a
+// parent does not include directories already claimed by a child rule.
+pub(crate) fn usage_files(
+    home: &Path,
+    data: &Path,
+    settings: &Settings,
+    group: &Group,
+    kind: &str,
+) -> Result<(Vec<Candidate>, bool, usize)> {
+    const CHANGED: &str = "目录已变化，请重新扫描 · Folder changed. Scan again.";
+    let entries = inventory_entries(home, data, settings)?;
+    let pos = entries
+        .iter()
+        .position(|e| e.root.id == group.id)
+        .context(CHANGED)?;
+    let entry = &entries[pos];
+    let root = &entry.root;
+    ensure!(
+        root.path == Path::new(&group.path)
+            && root.path.starts_with(home)
+            && entry.category == group.category
+            && entry.tool == group.tool
+            && group.usage.iter().any(|u| u.kind == kind),
+        CHANGED
+    );
+    let dir = directory(&root.path).context(CHANGED)?;
+    ensure!(
+        dir.metadata()?.dev() == directory(home)?.metadata()?.dev(),
+        CHANGED
+    );
+    let mut walker = new_walker(home, settings, 0, 0);
+    for prev in &entries[..pos] {
+        if prev.root.path.starts_with(&root.path) {
+            match directory(&prev.root.path).and_then(|d| d.metadata()) {
+                Ok(m) => {
+                    walker.seen.insert((m.dev(), m.ino()));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(_) => anyhow::bail!(CHANGED),
+            }
+        }
+    }
+    walker.largest = Some(usage::Largest {
+        kind: kind.to_owned(),
+        rows: Vec::new(),
+        more: false,
+    });
+    let mut stats = group.clone();
+    walker
+        .walk(root, &mut stats, dir, &mut root.path.clone(), 0, true)
+        .context(CHANGED)?;
+    let largest = walker.largest.context(CHANGED)?;
+    Ok((largest.rows, largest.more, walker.skipped))
+}
+
+pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
+    let entries = inventory_entries(home, data, settings)?;
     let (free, total) = capacity(home).context("Cannot read home volume capacity")?;
     let mut walker = new_walker(home, settings, free, total);
     // Bound the live manifest set to one eligible task, even on Macs that

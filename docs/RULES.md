@@ -14,6 +14,12 @@ AfterRun uses [built-in harnesses and optional read-only folders](HARNESSES.md) 
 - When the process inherits an absolute `CODEX_HOME` or `CLAUDE_CONFIG_DIR` inside the home directory, only listed subdirectories of the override are inspected, read-only. A custom root outside the home directory is skipped. GUI apps and shell sessions can inherit different variables. Other tools use their listed default macOS locations.
 - At most 5,000 candidates are offered at a time. Logs and completed tasks have priority. Manual cache groups share the remaining slots. The engine checks current file identity and activity at execution. If a tool's layout changes, unmatched names are left alone.
 
+### Storage breakdown
+
+After rescanning, **Storage → Breakdown** shows metadata summaries per directory and file category. The largest item is one category in one source directory. A category may appear in multiple locations. Recognized directory names take precedence over filename extensions. The 30-day figure counts allocations with a known modification time at least 30 days before the scan. It says nothing about last use. A zero-block file contributes to file counts and can remain in a task manifest, but is never offered for cleanup.
+
+**View largest files** reads the selected category again. Up to 20 allocated, single-link regular files are shown by name. Inaccessible or changed files may be missing. Leaving the window hides these names. The native process retains the latest selection in memory to recheck identity before revealing a file in Finder. These file lists are separate from the saved inventory and AI messages. Reviewing a directory filters the existing cleanup candidates to that directory, with earlier selections elsewhere still visible in the selection count.
+
 ### Restricted eligibility
 
 | Location or type | Eligible pattern | Sources and limits |
@@ -63,7 +69,7 @@ The preview does not save preferences, replace the current inventory, add a scan
 
 In **History → Files**, search by name, path or the original number, such as `#3`. A single-item restore only attempts that entry. Filtering never renumbers the original batch. **Restore batch** includes recoverable files outside the visible results and skips previously restored items. For CLI examples and conflict handling, see [Recovery](../SECURITY.md#recovery).
 
-AfterRun versions 0.3.0 through 0.5.1 read a schema 2 profile from 0.2.0 with an empty initial protection list. The first successful preference write, including adding a protection, upgrades `state.sqlite3` to schema 3. An ordinary scan or schedule preview alone does not upgrade schema 2. Older binaries reject schema 3. Use the same app and CLI version. New profiles start at schema 3. Schema 1 upgrades on open and discards its outdated inventory while retaining preferences and history.
+AfterRun versions 0.3.0 through 0.6.0 read a schema 2 profile from 0.2.0 with an empty initial protection list. The first successful preference write, including adding a protection, upgrades `state.sqlite3` to schema 3. An ordinary scan or schedule preview alone does not upgrade schema 2. Older binaries reject schema 3. Use the same app and CLI version. New profiles start at schema 3. Schema 1 upgrades on open and discards its outdated inventory while retaining preferences and history.
 
 ### Task approvals and exclusions
 
@@ -94,6 +100,12 @@ Place an empty `.afterrun-keep` file in a task folder, supported log or cache di
 
 统计以普通文件实际分配的磁盘块为准，先算子目录，父目录只算剩余项目。硬链接去重且禁止清理，扫描不跟随符号链接。APFS 克隆、压缩、快照和废纸篓会影响真实可用容量。自定义 Codex 或 Claude 主目录只识别当前用户目录内的绝对路径，仅统计已知子目录。图形应用和终端收到的环境变量可能不同。
 
+### 占用分析
+
+重新扫描后，进入「空间概览 → 占用分析」。各目录分别按用途统计，目录分类优先于文件后缀。最大单项指某个目录中最占空间的一类数据，同一类别可出现在多个目录。30 天未改动指修改时间已知、距扫描时间至少 30 天的文件占用，无法判断最后使用时间。磁盘分配量为零的文件仍计入文件总数和任务清单，不进入整理候选。
+
+「查看大文件」按需重新读取当前分类，在本机列出最多 20 个占用磁盘空间的单链接普通文件。已变化或不可访问的文件可能未列出。切出窗口隐藏文件名。原生进程在内存中保留最近一次明细，用于访达定位前复核文件身份。明细不会额外写入扫描历史或发给模型。从分析页进入某个目录的整理清单时，只筛选该目录已有的候选文件，其他位置先前的勾选仍保留在已选计数中。
+
 ### 持久分组保护
 
 受保护分组仍计入占用，手动和自动整理都不会移动其中的文件。保护设置会在重启后保留，按 `protected_groups` 中的分组编号精确匹配。例如 npm 内容缓存 `dev-npm-cache` 和临时文件 `dev-npm-temp` 的路径有嵌套，但分组相互独立。如需一并保护，可在 `~/.npm/_cacache/` 放置 `.afterrun-keep`。
@@ -116,7 +128,7 @@ Place an empty `.afterrun-keep` file in a task folder, supported log or cache di
 
 整理记录中的文件清单支持按名称、路径或原批次序号（如 `#3`）查找。筛选不会重排序号。单项恢复只尝试该文件，之后仍可恢复整批。整批操作包括搜索结果以外的可恢复文件，跳过已经恢复的项目。命令行示例和冲突处理见[安全与恢复](../SECURITY.md#恢复与问题报告)。
 
-0.3.0 至 0.5.1 可以读取 0.2.0 的 schema 2 数据，分组保护名单初始为空。首次成功写入偏好（包括添加保护）时，`state.sqlite3` 升级到 schema 3。单独扫描或试算不会升级 schema 2。旧版程序拒绝打开 schema 3，请同步更新桌面应用与命令行。新建数据直接采用 schema 3。更早的 schema 1 在首次打开时升级，清除过期扫描清单，保留偏好与历史。
+0.3.0 至 0.6.0 可以读取 0.2.0 的 schema 2 数据，分组保护名单初始为空。首次成功写入偏好（包括添加保护）时，`state.sqlite3` 升级到 schema 3。单独扫描或试算不会升级 schema 2。旧版程序拒绝打开 schema 3，请同步更新桌面应用与命令行。新建数据直接采用 schema 3。更早的 schema 1 在首次打开时升级，清除过期扫描清单，保留偏好与历史。
 
 ### 任务确认与保护
 

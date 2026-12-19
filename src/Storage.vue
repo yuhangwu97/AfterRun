@@ -5,9 +5,16 @@ import { api, type Candidate, type Group } from './api'
 import { accept, announce, ask, pending, reveal, run, scan, snapshot, reviewTarget, rescan, refreshAfterReceipt } from './store'
 import { bytes, categoryName, color, shortPath, stamp, t, toolName } from './display'
 import Welcome from './Welcome.vue'
+import UsageDetails from './UsageDetails.vue'
+import { concentration } from './usage'
+import { ChartPie } from 'lucide-vue-next'
 
-const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: [] }>()
+const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: []; checkup: [] }>()
 const lane = ref('all')
+const props = defineProps<{startWithUsage?: string}>()
+const inspecting = ref(props.startWithUsage || '')
+const fromInsights = ref(!!props.startWithUsage)
+const inspectTrigger = ref<HTMLButtonElement>()
 const lanes = computed(() => [
   ['all', t('全部','All')], ['ai', t('AI 工具','AI tools')], ['dev', t('开发缓存','Dev caches')],
   ['browser', t('浏览器','Browsers')], ['task', t('任务','Tasks')],
@@ -21,6 +28,7 @@ const laneNote = computed(() => ({
 const filter = ref(reviewTarget.value)
 const query = ref('')
 const reviewLogs = ref(false)
+const directoryFilter = ref('')
 const now = ref(Date.now())
 let clock = 0
 onMounted(() => { clock = window.setInterval(() => { now.value = Date.now() }, 15000) })
@@ -56,6 +64,31 @@ const total = computed(() => tools.value.reduce((sum,v) => sum + v.size, 0))
 const largest = computed(() => tools.value.length <= 5 ? tools.value : tools.value.slice(0,4))
 const laneLabel = computed(() => lanes.value.find(([key]) => key === lane.value)?.[1])
 const activeTools = computed(() => tools.value.filter(item => item.size))
+const explanation = computed(() => concentration(activeTools.value, total.value))
+const hasDetails = computed(() => groups.value.some(g => g.usage?.length))
+function inspect(tool = '') {
+  inspecting.value = tool || filter.value || tools.value[0]?.name || ''
+}
+function leaveDetails(returnToSource = true) {
+  if (returnToSource && fromInsights.value) {
+    emit('advice')
+    return
+  }
+  fromInsights.value = false
+  inspecting.value = ''
+  void nextTick(() => inspectTrigger.value?.focus({preventScroll:true}))
+}
+function reviewGroup(id: string) {
+  const group = groupById.value.get(id)
+  leaveDetails(false)
+  if (!group) return
+  resetView()
+  filter.value = group.tool
+  directoryFilter.value = group.id
+  eligibleOnly.value = true
+  expanded.value = group.id
+  void nextTick(() => folders.value?.scrollIntoView({block:'start'}))
+}
 const over = computed(() => settings.value.tool_budget_gb && tools.value.filter(v => v.size >= settings.value.tool_budget_gb * 1e9).map(v => toolName(v.name)).join(', '))
 const low = computed(() => settings.value.low_space_gb > 0 && !!scan.value?.total && scan.value.free < settings.value.low_space_gb * 1e9)
 const index = computed(() => {
@@ -68,6 +101,7 @@ const index = computed(() => {
 })
 const search = computed(() => query.value.trim().toLocaleLowerCase())
 const visible = computed(() => groups.value
+  .filter(g => !directoryFilter.value || g.id === directoryFilter.value)
   .filter(g => !filter.value || g.tool === filter.value)
   .filter(g => !reviewLogs.value || g.kind === 'log')
   .map(g => {
@@ -85,6 +119,7 @@ const hidden = computed(() => selected.value.length - selectedHere.value)
 const logs = computed(() => groups.value.filter(g => g.kind === 'log').flatMap(g => index.value.get(g.id) ?? []))
 const sum = (list: Candidate[]) => list.reduce((n,f) => n + f.bytes, 0)
 function pickTool(tool: string) {
+  directoryFilter.value = ''
   reviewLogs.value = false
   filter.value = filter.value === tool ? '' : tool
   expanded.value = ''
@@ -125,6 +160,7 @@ function expand(id: string) {
   expanded.value = expanded.value === id ? '' : id
 }
 function resetView() {
+  directoryFilter.value = ''
   filter.value = ''
   reviewLogs.value = false
   eligibleOnly.value = false
@@ -145,6 +181,7 @@ watch(() => scan.value?.id, (next, old) => {
   if (old && next !== old && chosen.value.size && !['clean','protect'].includes(pending.value))
     announce(t('扫描结果已更新，请重新勾选文件。','Scan changed. Select files again.'))
   now.value = Date.now()
+  if (inspecting.value && !tools.value.some(v => v.name === inspecting.value)) leaveDetails(false)
   chosen.value = new Set()
   drawer.value = []
   resetView()
@@ -191,12 +228,17 @@ async function cleanup() {
 <template>
   <Welcome v-if="!scan" @settings="emit('settings')"/>
   <template v-else>
-    <div class="scroll storage" v-show="!selectionOpen">
+    <UsageDetails v-if="inspecting" :key="scan.id" :scan="scan" :groups="groups" :initial="inspecting" :from-insights="fromInsights"
+      @close="leaveDetails" @review="reviewGroup"/>
+    <div class="scroll storage" v-show="!selectionOpen && !inspecting">
       <div class="lanes inline">
         <div class="segments" role="group" :aria-label="t('查看类别','Storage category')">
           <button v-for="[key,label] in lanes" :key="key" :aria-pressed="lane === key" @click="lane = key">{{ label }}</button>
         </div>
-        <button class="link end" @click="emit('advice')"><Sparkles/>{{ t('智能分析','AI insights') }}</button>
+        <div class="inline end">
+          <button ref="inspectTrigger" v-if="tools.length" class="link" @click="inspect()"><ChartPie/>{{ t('占用分析','Breakdown') }}</button>
+          <button class="link" @click="emit('advice')"><Sparkles/>{{ t('智能分析','AI insights') }}</button>
+        </div>
       </div>
       <section class="breakdown">
         <div class="metrics">
@@ -255,24 +297,27 @@ async function cleanup() {
         <div class="item-text">
           <strong v-if="logs.length">{{ t('先核对旧日志', 'Start with old logs') }} · {{ bytes(sum(logs)) }}</strong>
           <strong v-else-if="candidates.length">{{ t('还有可手动核对的文件','Files ready for review') }} · {{ bytes(sum(candidates)) }}</strong>
-          <strong v-else>{{ t('当前规则下没有可整理文件','No eligible files under your rules') }}</strong>
+          <strong v-else>{{ t('当前没有符合整理条件的文件','No files qualify for cleanup') }}</strong>
           <small v-if="logs.length">{{ t('旧日志可用于排查问题。确认无需留档后再勾选。','Keep logs needed for diagnostics. Select only what you no longer need.') }}</small>
           <small v-else-if="candidates.length">{{ t('先核对用途。开发和浏览器缓存始终需要手动选择。','Review each file. Developer and browser caches always require manual selection.') }}</small>
+          <small v-else-if="total">{{ explanation }}{{ hasDetails ? t('可查看文件类型和占用来源。','Explore what takes up space.') : t('重新扫描以查看分类明细。','Rescan for the new breakdown.') }}</small>
           <small v-else>{{ t('可检查下载目录里的大文件，或设置下次扫描。','Check Downloads for large files or schedule a scan.') }}</small>
         </div>
         <button v-if="candidates.length" @click="review">{{ t('查看清单','Review') }}<ArrowRight/></button>
+        <button v-else-if="total" @click="inspect()">{{ hasDetails ? t('查看占用','Explore usage') : t('占用分析','Breakdown') }}<ArrowRight/></button>
         <button v-else @click="low ? emit('analyzer') : emit('settings')">{{ low ? t('查大文件','Find large files') : t('定期扫描','Schedule') }}<ArrowRight/></button>
       </div>
       <div class="section-title controls" ref="folders" tabindex="-1">
         <div class="segments">
-          <button :aria-pressed="!eligibleOnly" @click="eligibleOnly = false; reviewLogs = false">{{ t('全部目录', 'All folders') }}</button>
+          <button :aria-pressed="!eligibleOnly" @click="eligibleOnly = false; reviewLogs = false; directoryFilter = ''">{{ t('全部目录', 'All folders') }}</button>
           <button :aria-pressed="eligibleOnly" @click="eligibleOnly = true; reviewLogs = false">{{ t('可整理文件', 'Eligible files') }}</button>
         </div>
         <input type="search" v-model="query" autocomplete="off" spellcheck="false" :placeholder="t('搜索工具、目录或文件','Find a tool, folder or file')" :aria-label="t('搜索清单','Search list')"/>
         <button class="link" @click="emit('settings')"><Settings2/>{{ t('保留至少 ' + settings.retention_days + ' 天', 'Keep for ' + settings.retention_days + '+ days') }}</button>
       </div>
       <div v-if="filter || reviewLogs || search" class="inline applied">
-        <button v-if="filter" class="link" @click="filter = ''">{{ toolName(filter) }}<X/></button>
+        <button v-if="directoryFilter" class="link" @click="directoryFilter = ''">{{ toolName(filter) }} · {{ t('仅所选目录','Selected folder only') }}<X/></button>
+        <button v-else-if="filter" class="link" @click="filter = ''">{{ toolName(filter) }}<X/></button>
         <button v-if="reviewLogs" class="link" @click="reviewLogs = false">{{ t('仅旧日志','Logs only') }}<X/></button>
         <small>{{ visible.length }} {{ t('个目录','folders') }} · {{ t('可整理','Eligible') }} {{ bytes(sum(selectable)) }}</small>
         <button class="link end" @click="resetView">{{ t('重置筛选','Reset filters') }}</button>
@@ -305,6 +350,7 @@ async function cleanup() {
           <div class="details" v-if="expanded === group.id">
             <div class="inline">
               <div class="path grow">{{ shortPath(group.path) }}</div>
+              <button v-if="group.bytes" class="link" @click="inspect(group.tool)"><ChartPie/>{{ t('分析占用','Breakdown') }}</button>
               <button v-if="group.kind !== 'readonly' && !kept.has(group.id)" :disabled="!!pending" @click="protect(group)"><ShieldPlus/>{{ t('保护此分组','Protect group') }}</button>
             </div>
             <small>{{ group.files }} {{ t('个文件','files') }} ·
@@ -359,7 +405,15 @@ async function cleanup() {
         </label>
       </div>
     </section>
-    <footer class="action-bar">
+    <footer v-if="!inspecting && !candidates.length && !selected.length && lane==='all'" class="action-bar">
+      <div class="grow">
+        <strong>{{ t('继续检查编程环境','Check your workspace') }}</strong>
+        <small>{{ t('查看记忆、技能和 MCP 配置，或定期记录空间变化。','Review memories, skills and MCP, or track growth over time.') }}</small>
+      </div>
+      <button class="link" @click="emit('settings')">{{ t('定期扫描','Schedule') }}</button>
+      <button @click="emit('checkup')"><ShieldCheck/>{{ t('助手体检','Agent checkup') }}</button>
+    </footer>
+    <footer v-else-if="!inspecting" class="action-bar">
       <div class="grow" aria-live="polite">
         <strong v-if="selected.length">{{ t('已选 ' + selected.length + ' 个文件',selected.length + ' selected') }} · {{ bytes(sum(selected)) }}</strong>
         <strong v-else>{{ t('未选择文件', 'No files selected') }}</strong>

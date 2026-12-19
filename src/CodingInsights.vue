@@ -59,7 +59,6 @@ const diagnostics = computed(() => {
   const codes = ['plain_http', 'conflict', 'invalid_url', 'invalid_format', 'missing_command', 'missing_url']
   return {
     flagged:rows.filter(s => s.flags.length).length,
-    overlap:rows.filter(s => s.sameName || s.repeated).length,
     sameName:rows.filter(s => s.sameName).length,
     shared:rows.filter(s => s.repeated).length,
     disabled:rows.filter(s => s.disabled).length,
@@ -71,11 +70,29 @@ const diagnostics = computed(() => {
 const selectedFiles = computed(() => all.value.filter(f => match(f) && (!focus.value || old(f))))
 const size = computed(() => selectedFiles.value.reduce((sum,f)=>sum+f.bytes,0))
 const shown = computed(() => selectedFiles.value.length)
-const skipped = computed(() => (files.value?.skipped ?? 0) + (services.value?.skipped ?? 0))
-const partial = computed(() => !!(skipped.value || files.value?.truncated || services.value?.truncated))
+const coverage = computed(() => {
+  // The readers return separate totals, not the identities or causes of individual skips.
+  const notes: { name:string; status:string; hint:string }[] = []
+  function add(report:Files|McpReport|undefined, name:string, hint:string, limits:string) {
+    if (!report || (!report.skipped && !report.truncated)) return
+    const status = [
+      report.skipped ? t(`跳过 ${report.skipped} 项`, `${report.skipped} skipped`) : '',
+      report.truncated ? t('已达读取上限','Read limit reached') : '',
+    ].filter(Boolean).join(' · ')
+    notes.push({ name, status, hint:report.truncated ? limits : hint })
+  }
+  add(files.value, t('文档','Documents'),
+    t('请在原工具中核对文件是否可读、是否为链接或大于 1 MiB。','Check for unreadable files, links or files over 1 MiB in the original tool.'),
+    t('最多统计 512 份文档，检查 4,096 个目录项。其余请在原工具查看。','Up to 512 documents or 4,096 entries. Check other files in the original tool.'))
+  add(services.value, t('MCP 配置','MCP settings'),
+    t('请在原工具中核对配置文件的权限和格式。','Check configuration file permissions and format in the original client.'),
+    t('配置大小、结构或条目数达到限制。请在原工具核对完整声明。','Configuration size, structure or count hit a limit. Check all declarations in the original client.'))
+  return notes
+})
+const partial = computed(() => coverage.value.length > 0)
 const hasFindings = computed(() => {
-  const { flagged, overlap, disabled } = diagnostics.value
-  return !!(flagged || overlap || disabled || aged.value.length)
+  const { flagged, sameName, shared, disabled } = diagnostics.value
+  return !!(flagged || sameName || shared || disabled || aged.value.length)
 })
 const canRank = computed(() => {
   const { issues, sameName, shared, disabled } = diagnostics.value
@@ -191,21 +208,21 @@ async function show(item:Item) {
           <component :is="v.icon"/>{{ v.label }}<strong v-if="v.n!==null">{{ v.n }}</strong>
         </button>
       </div>
-      <div v-if="partial" class="inline partial warning" role="status">
-        <AlertTriangle :size="15"/>
-        <span class="grow">
-          {{ t('结果不完整','Partial results') }}
-          <template v-if="skipped"> · {{ t('跳过','Skipped') }} {{ skipped }} {{ t('项','entries') }}</template>
-          <template v-if="files.truncated || services.truncated"> · {{ t('已达读取上限','Read limit reached') }}</template>
-          · {{ t('仅覆盖支持的默认位置，请在原工具核对。','Check other locations in the original tools.') }}
-        </span>
+      <div v-if="partial" class="partial" role="status">
+        <strong class="inline warning"><AlertTriangle :size="15"/>{{ t('结果不完整','Partial results') }}</strong>
+        <div>
+          <p v-for="note in coverage" :key="note.name">
+            <b>{{ note.name }} · {{ note.status }}</b> {{ note.hint }}
+          </p>
+        </div>
       </div>
       <template v-if="mode==='summary'">
-        <div v-if="hasFindings || partial" class="section-title guidance">
+        <div v-if="hasFindings" class="section-title guidance">
           <div class="grow">
-            <h2>{{ t('建议先核对','Where to start') }}</h2>
-            <p v-if="canRank">{{ t('AI 排序只用汇总数字。下一步可预览，确认后才发送。','AI ranking uses counts only. Preview and confirm before sending.') }}</p>
-            <p v-else>{{ t('只有一类线索，可直接在本机核对。','Only one category to review. You can check it locally.') }}</p>
+            <h2 v-if="diagnostics.issues[0]?.code==='plain_http'">{{ t('先核对明文 HTTP 连接','Check plain HTTP first') }}</h2>
+            <h2 v-else-if="diagnostics.flagged">{{ t('先核对 MCP 配置','Review MCP settings first') }}</h2>
+            <h2 v-else>{{ t('按需复核','Optional checks') }}</h2>
+            <p v-if="canRank">{{ t('AI 只用汇总数字排序。预览并确认后才发送。','AI ranks findings from counts only. Preview and confirm before sending.') }}</p>
           </div>
           <button v-if="canRank" class="primary" :disabled="!!pending" @click="emit('checkupAdvice')"><Sparkles/>{{ t('用 AI 排优先级','Prioritize with AI') }}</button>
         </div>
@@ -224,27 +241,35 @@ async function show(item:Item) {
                 @click="openView('mcp', {group:'issues',issue:item.code})">{{ item.label }} · {{ item.count }}</button>
             </div>
           </div>
-          <button v-if="diagnostics.overlap" class="row suggestion" :disabled="!!pending" @click="openView('mcp', {group:'duplicates'})">
-            <Copy/>
-            <span class="item-text">
-              <strong>{{ t('同名或同目标的 MCP 声明','Overlapping MCP declarations') }}</strong>
-              <small>{{ t('同名','Same name') }} {{ diagnostics.sameName }} · {{ t('同目标','Same target') }} {{ diagnostics.shared }} · {{ t('核对来源和作用域。','Check sources and scopes.') }}</small>
-            </span>
-            <b>{{ diagnostics.overlap }}</b><ChevronRight/>
-          </button>
           <button v-if="diagnostics.disabled" class="row suggestion" :disabled="!!pending" @click="openView('mcp', {group:'disabled'})">
             <CirclePause/>
             <span class="item-text">
               <strong>{{ t('已停用的 MCP 声明','Disabled MCP declarations') }}</strong>
-              <small>{{ t('若找不到某个服务，请先核对它的启停状态。','If a service is missing, check whether it was disabled intentionally.') }}</small>
+              <small>{{ t('找不到预期的服务时，先检查这里。主动停用的服务可以保持原样。','Missing a service? Check here first. Intentionally disabled entries can stay as they are.') }}</small>
             </span>
             <b>{{ diagnostics.disabled }}</b><ChevronRight/>
+          </button>
+          <button v-if="diagnostics.sameName" class="row suggestion" :disabled="!!pending" @click="openView('mcp', {group:'duplicates', relation:'sameName'})">
+            <Copy/>
+            <span class="item-text">
+              <strong>{{ t('同名的 MCP 声明','Shared MCP names') }}</strong>
+              <small>{{ t('不同工具可以用相同名称连接不同服务。展开声明，对照来源和目标。','Clients can use the same name for different services. Open a declaration to compare sources and targets.') }}</small>
+            </span>
+            <b>{{ diagnostics.sameName }}</b><ChevronRight/>
+          </button>
+          <button v-if="diagnostics.shared" class="row suggestion" :disabled="!!pending" @click="openView('mcp', {group:'duplicates', relation:'repeated'})">
+            <Plug/>
+            <span class="item-text">
+              <strong>{{ t('指向同一目标的 MCP 声明','Shared MCP targets') }}</strong>
+              <small>{{ t('多个工具可以共用同一服务。调整前请核对账号和项目权限。','Clients can share a service. Check account and project permissions before making changes.') }}</small>
+            </span>
+            <b>{{ diagnostics.shared }}</b><ChevronRight/>
           </button>
           <button v-for="item in aged" :key="item.id" class="row suggestion" :disabled="!!pending" @click="openView(item.id, undefined, true)">
             <Clock3/>
             <span class="item-text">
-              <strong>{{ item.label }} · {{ t('90 天未改动','Unchanged for 90 days') }}</strong>
-              <small>{{ t('检查约定是否仍适用。修改时间不能反映使用频率。','Review whether the guidance still applies. Age alone cannot show usage.') }}</small>
+              <strong>{{ item.label }} · {{ t('超过 90 天未改动','Unchanged for over 90 days') }}</strong>
+              <small>{{ t('修改时间无法判断使用频率。仍然适用的内容可以保留。','Age alone cannot show usage. Keep guidance that still applies.') }}</small>
             </span>
             <b>{{ item.n }}</b><ChevronRight/>
           </button>
@@ -254,16 +279,16 @@ async function show(item:Item) {
           <h2>{{ records.length || servers.length ? t('本次检查未发现需要复核的配置','No configuration flags in the checked items') : t('在已检查位置没有发现配置','No items in the checked locations') }}</h2>
           <p>{{ t('仅检查支持的默认位置。自定义目录、云端数据和实际加载情况请在原工具中核实。','Only supported defaults were checked. Check custom locations, cloud data and active settings in the original tools.') }}</p>
         </div>
-        <p v-if="servers.length" class="caveat">{{ t('MCP 按配置声明计数，同一项可能有多条提示。第三方连接状态未验证。','A declaration can have multiple flags. Third-party connections are unverified.') }}</p>
+        <p v-if="servers.length" class="caveat">{{ t('MCP 按声明计数，同一条可出现在多类中。第三方连接状态未验证。','MCP counts refer to declarations. Categories can overlap. External connections are unverified.') }}</p>
       </template>
       <McpReview v-else-if="mode==='mcp'" :report="services" :initial="mcpFilter"/>
       <template v-else>
         <div class="summary">
-          <strong>{{ t('选中范围','In view') }} · {{ shown }} {{ t('份文件','files') }} · {{ bytes(size) }}</strong>
-          <p>{{ t('按文件计数，不能判断助手实际加载了哪些内容。90 天未改动仅供复核。','Counts files. Actual use by a client is unknown. Age alone does not determine relevance.') }}</p>
+          <strong>{{ t('当前显示','In view') }} · {{ shown }} / {{ all.length }} {{ t('份文件','files') }} · {{ bytes(size) }}</strong>
+          <p>{{ t('这里只统计文件，无法判断助手实际加载了哪些内容。','File counts do not establish what a client actually loaded.') }}</p>
         </div>
         <div class="inline filters">
-          <input v-model="filter" type="search" autocomplete="off" spellcheck="false" :placeholder="t('搜索名称或工具','Search name or tool')" :disabled="!!pending"/>
+          <input v-model="filter" type="search" autocomplete="off" spellcheck="false" :aria-label="t('搜索名称或工具','Search name or tool')" :placeholder="t('搜索名称或工具','Search name or tool')" :disabled="!!pending"/>
           <select v-model="tool" :aria-label="t('来源工具','Tool')" :disabled="!!pending">
             <option value="">{{ t('全部工具','All tools') }}</option>
             <option v-for="v in visibleTools" :key="v">{{ v }}</option>
@@ -306,7 +331,10 @@ async function show(item:Item) {
 .cards button:hover { color:var(--link) }
 .cards button[aria-pressed=true] { background:var(--raised); color:var(--link); box-shadow:0 1px 4px #1221401a }
 .cards strong { font-size:13px }
-.partial { margin-top:12px; font-size:12px }
+.partial { display:flex; align-items:baseline; gap:10px; padding:10px 12px; margin-top:12px; font-size:12px; border-radius:9px; background:color-mix(in srgb,var(--warning) 7%,var(--canvas)) }
+.partial strong { flex:none; gap:5px }
+.partial b { color:var(--ink); margin-right:5px }
+.partial p + p { margin-top:4px }
 .guidance { margin-top:18px; flex-wrap:wrap }
 .suggestions > * + * { border-top:1px solid var(--rule) }
 .suggestion { width:100%; text-align:left; white-space:normal; background:transparent; border:0; box-shadow:none; border-radius:0; font-weight:400 }

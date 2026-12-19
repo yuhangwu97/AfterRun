@@ -3,12 +3,13 @@ import { computed, ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { ArrowRight, ShieldCheck, Sparkles, LoaderCircle, ScanLine } from 'lucide-vue-next'
 import { ask, answer, pending, run, scan, snapshot, rescan, lastAdvice } from './store'
-import { bytes, stamp as displayTime, t, toolName } from './display'
+import { bytes, categoryName, stamp as displayTime, t, toolName } from './display'
+import { usageRows, guidance } from './usage'
 
 const props = defineProps<{startWithCheckup?: boolean}>()
-defineEmits<{storage: []; settings: []; costs: []; checkup: []; reviewTool: [tool:string]}>()
+defineEmits<{storage: []; settings: []; costs: []; checkup: []; reviewTool: [tool:string]; usage: [tool:string]}>()
 type Preview = { stamp: string; message: string }
-const focus = ref(props.startWithCheckup ? 'checkup' : 'space')
+const focus = ref(props.startWithCheckup ? 'checkup' : scan.value && !scan.value.candidates.length ? 'schedule' : 'space')
 const checkup = computed(() => focus.value === 'checkup')
 const provider = ref('local')
 const port = ref(11434)
@@ -59,6 +60,13 @@ const ranked = computed(() => {
 })
 const eligible = computed(() => ranked.value.reduce((n,g) => n + g.eligible, 0))
 const greatest = computed(() => ranked.value[0])
+const largestSources = computed(() => {
+  const rows = usageRows(scan.value?.groups ?? [])
+  return ranked.value.slice(0,2).flatMap(tool => {
+    const part = rows.find(row => row.group.tool === tool.tool)
+    return part ? [part] : []
+  })
+})
 const priorities = computed(() => ranked.value.filter(g => g.eligible > 0)
   .sort((a,b) => b.eligible-a.eligible).slice(0,3))
 const auto = computed(() => snapshot.value!.settings.automatic)
@@ -145,6 +153,16 @@ async function send() {
           <button class="link" @click="$emit('settings')">{{ t('调整偏好','Settings') }}</button></div>
       </div>
       <p v-if="scan.warnings.length" class="warning">{{ t('本次扫描有警告，占用可能不完整。','This scan has warnings. Some usage may be missing.') }}</p>
+      <div v-if="largestSources.length" class="sources">
+        <small>{{ t('本机分析 · 各工具的主要占用来源','Local analysis · What takes up the most space') }}</small>
+        <div class="inline" v-for="row in largestSources" :key="row.key">
+          <div class="item-text">
+            <strong>{{ toolName(row.group.tool) }} · {{ categoryName(row.kind) }} · {{ bytes(row.bytes) }}</strong>
+            <small>{{ guidance(row) }}</small>
+          </div>
+          <button class="link" @click="$emit('usage',row.group.tool)">{{ t('查看占用','Breakdown') }}<ArrowRight/></button>
+        </div>
+      </div>
       <div v-if="priorities.length" class="local-links inline">
         <small>{{ t('按可整理容量核对','Review by eligible size') }}</small>
         <button v-for="tool in priorities" :key="tool.tool" class="link" :disabled="!!pending" @click="$emit('reviewTool', tool.tool)">
@@ -214,6 +232,8 @@ async function send() {
 .local-report, .review, .form { padding: 15px 18px }
 .local-report { background: var(--muted) }
 .local-report > p { margin-top: 9px }
+.sources { margin-top:12px; padding-top:10px; border-top:1px solid var(--rule) }
+.sources .inline { margin-top:9px }
 .segments { flex-wrap: wrap }
 .local-links { flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 6px; gap: 4px 10px }
 .meters { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 12px }

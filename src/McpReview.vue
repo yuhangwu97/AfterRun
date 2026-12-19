@@ -7,7 +7,8 @@ export interface McpServer {
 }
 export interface McpReport { servers:McpServer[]; files:number; skipped:number; truncated:boolean }
 export type McpGroup = 'all'|'issues'|'duplicates'|'disabled'
-export interface McpFilter { group:McpGroup; issue?:string }
+type Relation = 'sameName'|'repeated'
+export interface McpFilter { group:McpGroup; issue?:string; relation?:Relation }
 
 export function issueDescriptions(): Record<string,[string, string]> {
   return {
@@ -45,10 +46,12 @@ const props = defineProps<{report:McpReport; initial:McpFilter}>()
 const servers = computed(() => props.report.servers)
 const group = ref<McpGroup>(props.initial.group)
 const issue = ref(props.initial.issue ?? '')
+const relation = ref(props.initial.relation)
 const issueText = computed(issueDescriptions)
 function chooseGroup(value:McpGroup) {
   group.value = value
   issue.value = ''
+  relation.value = undefined
 }
 const tool = ref('')
 const filter = ref('')
@@ -90,12 +93,20 @@ const filters = computed(()=>[
   { id:'duplicates', name:t('重复线索','Overlap'), count:inScope.value.filter(s=>s.sameName||s.repeated).length },
   { id:'disabled', name:t('已停用','Disabled'), count:inScope.value.filter(s=>s.disabled).length },
 ] as const)
+const relations = computed(()=>[
+  { id:'sameName', name:t('同名','Same name'), count:inScope.value.filter(s=>s.sameName).length },
+  { id:'repeated', name:t('同目标','Same target'), count:inScope.value.filter(s=>s.repeated).length },
+] as const)
 const shown = computed(() => inScope.value.filter(s=>
   group.value==='all' || (group.value==='issues' && s.flags.length && (!issue.value || s.issues.includes(issue.value)))
-  || (group.value==='duplicates' && (s.sameName||s.repeated))
+  || (group.value==='duplicates' && (relation.value ? s[relation.value] : s.sameName||s.repeated))
   || (group.value==='disabled' && s.disabled)
-).sort((a,b)=>Number(!!b.flags.length)-Number(!!a.flags.length) || a.index-b.index))
-watch([group,tool,filter,issue],()=>{expanded.value=undefined; limit.value=30})
+).sort((a,b)=>{
+  if (relation.value==='sameName') return a.name.localeCompare(b.name, undefined, {numeric:true}) || a.index-b.index
+  if (relation.value==='repeated') return (a.target ?? 0)-(b.target ?? 0) || a.index-b.index
+  return Number(!!b.flags.length)-Number(!!a.flags.length) || a.index-b.index
+}))
+watch([group,tool,filter,issue,relation],()=>{expanded.value=undefined; limit.value=30})
 function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t('用户','User') }
 </script>
 
@@ -115,8 +126,14 @@ function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t
       <small>{{ t('仅显示','Showing only') }}</small>
       <button class="link" @click="issue=''">{{ issueText[issue]?.[0] ?? issue }} ×</button>
     </div>
+    <div v-if="group==='duplicates'" class="inline restriction" role="group" :aria-label="t('对照方式','Compare by')">
+      <small>{{ t('对照方式','Compare by') }}</small>
+      <button v-for="r in relations" :key="r.id" :aria-pressed="relation===r.id"
+        @click="relation=relation===r.id?undefined:r.id">{{ r.name }} · {{ r.count }}</button>
+      <button v-if="relation" class="link" @click="relation=undefined">{{ t('取消筛选','Clear comparison') }}</button>
+    </div>
     <div class="inline search">
-      <input class="grow" type="search" autocomplete="off" spellcheck="false" v-model="filter" :placeholder="t('搜索名称、工具、传输或提示','Search service, tool, transport or flag')"/>
+      <input class="grow" type="search" autocomplete="off" spellcheck="false" v-model="filter" :aria-label="t('搜索 MCP 声明','Search MCP declarations')" :placeholder="t('搜索名称、工具、传输或提示','Search service, tool, transport or flag')"/>
       <select v-model="tool" :aria-label="t('来源工具','Source')">
         <option value="">{{ t('全部工具','All tools') }}</option>
         <option v-for="name in tools" :key="name">{{ name }}</option>
@@ -136,10 +153,10 @@ function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t
             <span class="warning inline" v-if="s.flags.length"><AlertTriangle/>{{ issueText[issue]?.[0] ?? s.flags[0][0] }}{{ s.flags.length>1?' +'+(s.flags.length-1):'' }}</span>
             <span class="tag" v-if="s.different">{{ t('同名不同目标','Name, different targets') }}</span>
             <span class="tag" v-if="s.repeated">{{ t('同目标','Same target') }} #{{ s.target }}</span>
-            <span class="tag" v-if="s.sameName && !s.different && !s.repeated">{{ t('同名','Same name') }}</span>
+            <span class="tag" v-if="s.sameName && !s.different">{{ t('同名','Same name') }}</span>
           </span>
           <small class="transport">{{ s.transport==='unknown'?t('未知','Unknown'):s.transport.toUpperCase() }}</small>
-          <span :class="{warning:s.disabled}">{{ s.disabled?t('已停用','Disabled'):t('已配置','Configured') }}</span>
+          <span>{{ s.disabled?t('已停用','Disabled'):t('已配置','Configured') }}</span>
         </button>
         <div v-if="expanded===s.index" class="details">
           <p v-for="[label,note] in s.flags" :key="label"><b class="warning">{{ label }}</b> · {{ note }}</p>
@@ -165,7 +182,9 @@ function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t
 .head span { color:var(--green) }
 p { margin:5px 0 0 }
 .search { margin:12px 0 }
-.restriction { margin-top:6px }
+.restriction { flex-wrap:wrap; gap:6px; margin-top:9px }
+.restriction button { font-size:12px; min-height:25px; padding:3px 8px }
+.restriction button[aria-pressed=true] { color:var(--link); background:var(--tint); border-color:currentColor }
 .segments { flex-wrap:wrap }
 article + article { border-top:1px solid var(--rule) }
 .line { width:100%; border:none; box-shadow:none; border-radius:0; text-align:left; background:transparent; white-space:normal }

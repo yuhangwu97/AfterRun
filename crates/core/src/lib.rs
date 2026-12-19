@@ -18,7 +18,9 @@ pub mod resources;
 pub mod scan;
 pub mod storage;
 pub mod tasks;
-pub use engine::Engine;
+mod usage;
+pub use engine::{Engine, UsageFiles};
+pub use usage::Usage;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -107,6 +109,8 @@ pub struct Group {
     pub bytes: u64,
     pub files: u64,
     pub eligible: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage: Vec<Usage>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Candidate {
