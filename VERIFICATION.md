@@ -2,6 +2,24 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.5.1 · Agent checkup and safer cleanup
+
+The Apple Silicon disk image mounted read-only and identified itself as 0.5.1. Both the mounted app and its copy passed deep strict ad-hoc signature checks. Both distribution archives matched the checksum manifest. The extracted CLI signature verified and its SHA-256 matched the release binary, `9d8cd6da9537e7966d2f5d934b71903ba2a863fbe1d10b7a1626e3847cbf4642`. Rust formatting, release Clippy with warnings denied, Vue type checking, Vite bundling and the native build passed.
+
+| Manual check | Observed result |
+| --- | --- |
+| Read [Storage](images/storage-en.png) and the [forecast](images/forecast-zh.png) | The sample profile showed 125 MB of tool data and 27.3 MB eligible. With eight synthetic free-space readings, 30 GB left and a daily decline of 2 GB, the 20 GB boundary appeared five days out. |
+| Select a sample log, switch to Browsers, then open View selected | One file remained selected outside the filter. Clearing and reselecting it changed the count between zero and one. After clearing it, Review cleanup was disabled. No files were moved. |
+| Open [Agent checkup](images/checkup-en.png) with seven sample declarations | Two memory files, one instruction, one plain HTTP warning, four declarations with overlap and one disabled declaration. Opening the HTTP finding filtered to one of seven. Prioritize with AI opened the form without sending. [Chinese view](images/checkup-zh.png) |
+| Confirm a CLI checkup against local Ollama with Qwen2.5 0.5B | With four candidate categories, the model selected non-loopback HTTP, shared names and shared targets. The app supplied counts of 1, 4 and 2. The usage ledger increased by one request, with 164 input and 9 output tokens. |
+| Change only a private MCP address between preview and confirmation | Despite unchanged category counts the CLI rejected the old preview. The usage ledger stayed at three entries in this separate profile. A fresh preview and confirmation succeeded with two categories and no disk scan. An empty profile and a single category do not need an AI ranking. |
+| Add a keep marker above an eligible directory, including after a scan | An ancestor marker excluded a Claude Code log. A dangling keep marker excluded a Codex log. The old preview moved zero files and the sample stayed in place. A protected task directory contributed no eligible manifest entries. |
+| Simulate an interrupted restore in a temporary journal | A row marked as restoring with the original file back in place showed restored in history and detail. A same-name replacement with a different identity showed unavailable. This simulated a journal state, not a forced crash. |
+
+The UI screenshots use an isolated desktop build with its own identifier, a sample home guard, no singleton forwarding and no scheduler. The packaged CLI was checked separately. An earlier 0.5.0 desktop verification attempt forwarded to the normal profile and started one read-only metadata scan. It may have updated local scan history. No real files were moved or deleted, no model was contacted and no screenshot from that profile was used. Always verify the process and profile before interacting. A different HOME alone does not isolate a running desktop instance.
+
+The 0.5.1 package is locally signed. Apple notarization, Intel execution and a fresh-machine install remain unverified. There was no live Docker removal, model deletion, cloud request or background registration in this round.
+
 ## 0.4.0 · Local file comparisons and MCP review
 
 On 20 December the arm64 disk image verified and mounted read-only. Its application reported 0.4.0 and passed deep, strict ad-hoc signature verification both on the image and after copying. The CLI extracted from the archive passed signature verification and matched the release binary, SHA-256 `1b92d6f64b212d76c551a8ebc5c889f8bd9a202f0cdaaa497ae50a8d16c2176f`. Both archives matched the build manifest. Rust formatting, release Clippy with warnings denied, Vue type checking, Vite bundling and desktop linking passed.

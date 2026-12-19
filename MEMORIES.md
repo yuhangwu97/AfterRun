@@ -4,11 +4,15 @@
 
 Inventory is on demand and reads metadata only. Confirming a preview or a batch analysis allows a bounded read from the start of each selected file. This module does not send content to a model, persist a content index, execute instructions, edit files or grant cleanup permission.
 
+[智能分析](AI-ADVICE.md)的「助手体检」可在单独确认后让模型按汇总数字排序。文档只统计记忆、指令、技能文件数和超过 90 天未改动的文件总数。文件名、路径、正文、摘录和查重结果都不会发送。
+
+Optional [AI insights](AI-ADVICE.md) ranking requires separate confirmation. For documents, it shares only counts by type and the total unchanged for over 90 days. Names, paths, text, excerpts and repeated lines stay local.
+
 ## 提取要点与查重 · Extract & compare
 
-先点击「分析本机配置」，再从记忆、长期指令或技能页面打开「提取要点与查重」。勾选 1 至 32 个不同文件并确认。只选一个文件也能提取要点，重复行需要至少两个文件才会出现。
+在「助手体检」点击「开始体检」，然后点「提取要点与查重」。勾选 1 至 32 个不同文件并确认。只选一个文件也能提取要点，重复行需要至少两个文件才会出现。
 
-Choose **Inspect local configuration**, then **Extract & compare** from memory files, instructions or skills. Select 1 to 32 distinct files and confirm. A single file yields an excerpt and headings. Repeated lines require at least two files.
+Choose **Agent checkup → Start checkup → Extract & compare**. Select 1 to 32 distinct files and confirm. A single file yields an excerpt and headings. Repeated lines require at least two files.
 
 也可以先用命令行盘点，将下方的 `FIRST_ID` 和 `SECOND_ID` 换成要比较的文件 ID。每个文件单独传入一次 `--id`。`--confirm` 允许读取选定内容。
 

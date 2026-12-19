@@ -1,8 +1,12 @@
 # MCP configuration inventory · MCP 配置盘点
 
-Open Coding context and request an analysis, or run `afterrun mcp-inventory` for JSON. **This is a manual, read-only inventory of local declarations.** AfterRun does not start an MCP server, invoke a command or header helper, read an environment file, contact an endpoint, request tools or data, or verify a connection. A separate count of live AfterRun sessions covers local AfterRun handshakes only.
+Choose **Agent checkup → Start checkup → MCP configs**, or run `afterrun mcp-inventory` for JSON. **This is a manual, read-only inventory of local declarations.** AfterRun does not start an MCP server, invoke a command or header helper, read an environment file, contact an endpoint, request tools or data, or verify a connection. A separate count of live AfterRun sessions covers local AfterRun handshakes only.
 
-在 AI 编程分析中手动读取，或执行 `afterrun mcp-inventory` 查看 JSON。**此功能只读本机配置，未验证连接。** 不启动 MCP 服务，不执行命令或请求头辅助程序，不读取外部环境变量文件，不联网，不请求工具清单或服务数据。页面另列的收工 MCP 活跃会话只覆盖本机收工已登记的握手。
+打开「助手体检 → 开始体检 → MCP 配置」，或执行 `afterrun mcp-inventory` 查看 JSON。**此功能只读本机配置，未验证连接。** 不启动 MCP 服务，不执行命令或请求头辅助程序，不读取外部环境变量文件，不联网，不请求工具清单或服务数据。页面另列的收工 MCP 活跃会话只覆盖本机收工已登记的握手。
+
+Optional [AI ranking](AI-ADVICE.md) uses a fresh inventory and requires confirmation. Only counts and a fixed prompt are shared. Server names, comparison numbers, commands, addresses and credentials stay out of the message.
+
+另选[智能分析](AI-ADVICE.md)排序时会重新盘点。确认后只发送计数和固定提示，消息中不含服务名、比对编号、命令、地址或凭据。
 
 ## Reading the results · 如何读结果
 
