@@ -2,6 +2,23 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.4.0 · Local file comparisons and MCP review
+
+On 20 December the arm64 disk image verified and mounted read-only. Its application reported 0.4.0 and passed deep, strict ad-hoc signature verification both on the image and after copying. The CLI extracted from the archive passed signature verification and matched the release binary, SHA-256 `1b92d6f64b212d76c551a8ebc5c889f8bd9a202f0cdaaa497ae50a8d16c2176f`. Both archives matched the build manifest. Rust formatting, release Clippy with warnings denied, Vue type checking, Vite bundling and desktop linking passed.
+
+| Manual action in an isolated profile | Observed result |
+| --- | --- |
+| Open the packaged Mac app, inspect configuration and confirm five files | Two memory files, two instructions and one skill. The [overview](images/overview.png) showed headings, one masked line in the Codex memory and no excerpt for a title-only skill. |
+| Compare the five files, open one source and return | [Three matching lines](images/digest.png) across pairs of files. Source navigation returned to the comparison. A bullet and plain prose with the same wording stayed separate. |
+| Review four MCP files in the desktop app | Eleven declarations, [three to review](images/review.png), ten with overlapping names or targets, one disabled and zero registered sessions. Filtering for `time` showed [two declarations with different targets](images/overlap.png). |
+| Compare CLI output for six configuration files | 21 declarations exercised all six diagnostic codes. Matching public addresses and launch commands shared comparison numbers. A header-bearing entry had none. HTTP to a literal external host was flagged even with a variable in the query. A dynamic host was left undecided. |
+| Request file reads with missing confirmation, repeated IDs or a modified file | Missing confirmation exited with code 2. Either invalid selection exited with code 1, returning no excerpts. 32 distinct files worked. A selection of 33 was rejected. |
+| Read two documents with mock multiline credentials in YAML and Markdown | Eight lines per document were masked. Only the public final line appeared in excerpts and matches. Other formats may escape masking. |
+| Check limits and file identity | Symbolic and hard links stayed out of the inventory. A 17,063-byte sample returned its first complete line and a truncation flag. Two files containing 105 distinct matching long lines produced 100 matches and a partial-results flag. |
+| Open a profile created with the packaged 0.3.0 CLI using the 0.4.0 CLI | Latest scan ID, existing task ID and manual cadence were unchanged. The state schema remained at version 3. |
+
+These observations used sample documents and configurations. No third-party MCP service, real memory collection, live cleanup or installed schedule was used for this release check. This build is locally signed and has no Apple notarization.
+
 ## 0.3.0 · Coding context, automation and recovery
 
 The disk image mounted read-only and reported version 0.3.0. The app passed a deep strict ad-hoc signature check. The extracted CLI matched the signed release executable, SHA-256 `c2ec248f7113db17561a8bef60afe7ededf47b1b2c93c088eee5ba8212057a9a`. DMG and CLI archive checksums matched the manifest. Rust formatting, release Clippy with warnings denied, TypeScript checking, web bundling and native linking completed. These are local observations, with no automated tests.

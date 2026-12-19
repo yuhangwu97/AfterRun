@@ -89,6 +89,19 @@ afterrun restore BATCH_ID
 
 `afterrun run-due` processes at most one due occurrence of the plan saved in the app. **If automatic moves are enabled this command can move files.** A system scheduler is optional. The app itself checks once per minute while running.
 
+## Review coding context · 核对编程助手配置
+
+Use the CLI locally. The [inventory commands](CODING-INSIGHTS.md) show file metadata, MCP configuration hints and registered AfterRun sessions. The optional last command reads selected text. Replace the two IDs with values from the first command. Terminal logs can retain excerpts and repeated lines. Keep the output private.
+
+以下命令在本机使用。前三条查看文件元数据、MCP 配置提示和已登记的收工会话。最后一条会读取选中文件的内容，需将示例编号替换为第一条返回的文件 ID。终端可能保留摘录和重复行，请勿直接转发输出。MCP 客户端没有调用这些分析功能的入口。
+
+```sh
+afterrun memories
+afterrun mcp-inventory
+afterrun mcp-sessions
+afterrun analyze-memories --id FIRST_ID --id SECOND_ID --confirm
+```
+
 ## MCP over stdio · 本机标准输入输出
 
 A client supporting the [2025-06-18 lifecycle](https://modelcontextprotocol.io/specification/2025-06-18/basic/lifecycle) can start the local executable using these fields. Replace the example path with your installed executable. No network listener is opened.
