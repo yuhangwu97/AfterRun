@@ -1,0 +1,22 @@
+[package]
+name = "afterrun-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "afterrun-desktop"
+
+[[bin]]
+name = "afterrun-desktop"
+path = "src/main.rs"
+[build-dependencies]
+tauri-build = {version = "2", features = [] }
+[dependencies]
+afterrun-core.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tauri = {version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"

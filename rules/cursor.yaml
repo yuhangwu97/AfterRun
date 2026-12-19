@@ -1,0 +1,11 @@
+version: 1
+tool: Cursor
+# The editor's local database can hold history. No cleanup.
+# https://forum.cursor.com/t/large-library-application-support-usage/169582
+groups:
+  - { id: cursor-logs,       base: cursor,      path: logs,       category: logs }
+  - { id: cursor-cache,      base: cursor,      path: Cache,      category: cache }
+  - { id: cursor-code-cache, base: cursor,      path: Code Cache, category: cache }
+  - { id: cursor-state,      base: cursor,      path: .,          category: state }
+  - { id: cursor-extensions, base: cursor_home, path: extensions, category: extensions }
+  - { id: cursor-home,       base: cursor_home, path: .,          category: state }

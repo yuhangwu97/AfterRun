@@ -1,0 +1,15 @@
+version: 1
+tool: Claude Code
+# "cache" directories can contain pasted content or checkpoint attachments.
+# https://code.claude.com/docs/en/claude-directory
+groups:
+  - { id: claude-debug,       base: claude, path: debug,           category: logs }
+  - { id: claude-projects,    base: claude, path: projects,        category: sessions }
+  - { id: claude-checkpoints, base: claude, path: file-history,    category: checkpoints }
+  - { id: claude-shell,       base: claude, path: shell-snapshots, category: checkpoints }
+  - { id: claude-paste,       base: claude, path: paste-cache,     category: cache }
+  - { id: claude-images,      base: claude, path: image-cache,     category: cache }
+  - { id: claude-plugins,     base: claude, path: plugins,         category: extensions }
+  - { id: claude-skills,      base: claude, path: skills,          category: extensions }
+  - { id: claude-worktrees,   base: claude, path: worktrees,       category: worktrees }
+  - { id: claude-state,       base: claude, path: .,               category: state }

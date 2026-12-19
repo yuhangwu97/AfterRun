@@ -1,0 +1,8 @@
+version: 1
+tool: Gemini CLI
+# tmp includes per-project chat history. Never treat this as disposable.
+# https://geminicli.com/docs/cli/session-management/
+groups:
+  - { id: gemini-projects, base: gemini, path: tmp,        category: sessions }
+  - { id: gemini-addons,   base: gemini, path: extensions, category: extensions }
+  - { id: gemini-state,    base: gemini, path: .,          category: state }

@@ -1,0 +1,6 @@
+version: 1
+tool: Playwright
+# Browser binaries may be shared across projects.
+# https://playwright.dev/docs/browsers#managing-browser-binaries
+groups:
+  - { id: playwright-browsers, base: playwright, path: ., category: downloads }

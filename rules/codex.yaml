@@ -1,0 +1,19 @@
+version: 1
+tool: Codex
+# Only the built-in validator for codex-desktop-logs can offer individual
+# diagnostic files. The rest, including archived chats, is read-only.
+# https://learn.chatgpt.com/docs/reference/troubleshooting
+# https://learn.chatgpt.com/docs/environments/git-worktrees
+groups:
+  - { id: codex-sessions,       base: codex,         path: sessions,          category: sessions }
+  - { id: codex-archive,        base: codex,         path: archived_sessions, category: sessions }
+  - { id: codex-worktrees,      base: codex,         path: worktrees,         category: worktrees }
+  - { id: codex-cli-logs,       base: codex,         path: log,               category: logs }
+  - { id: codex-skills,         base: codex,         path: skills,            category: extensions }
+  - { id: codex-plugins,        base: codex,         path: plugins,           category: extensions }
+  - { id: codex-tmp,            base: codex,         path: tmp,               category: temp }
+  - { id: codex-cache,          base: codex,         path: cache,             category: cache }
+  - { id: codex-state,          base: codex,         path: .,                 category: state }
+  - { id: codex-desktop-logs,   base: codex_logs,    path: .,                 category: logs }
+  - { id: codex-desktop-cache,  base: codex_desktop, path: Cache,             category: cache }
+  - { id: codex-desktop-state,  base: codex_desktop, path: .,                 category: state }

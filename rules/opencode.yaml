@@ -1,0 +1,8 @@
+version: 1
+tool: OpenCode
+# https://opencode.ai/docs/troubleshooting/
+groups:
+  - { id: opencode-logs,    base: opencode,       path: log,     category: logs }
+  - { id: opencode-history, base: opencode,       path: storage, category: sessions }
+  - { id: opencode-state,   base: opencode,       path: .,       category: state }
+  - { id: opencode-cache,   base: opencode_cache, path: .,       category: cache }
