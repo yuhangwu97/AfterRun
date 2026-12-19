@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { FolderPlus, FolderOpen, Copy, ArchiveRestore, Check, Folder } from 'lucide-vue-next'
 import { api, type Task } from './api'
 import { accept, announce, ask, pending, reveal, run, snapshot } from './store'
-import { stamp, t } from './display'
+import { shortPath, stamp, t } from './display'
 
 const name = ref('')
+const manualCopy = ref('')
 const tasks = computed(() => snapshot.value!.tasks)
 const finished = ref(false)
 const list = computed(() => tasks.value.filter(task => !!task.finished_at === finished.value))
@@ -25,10 +26,10 @@ async function create() {
 async function toggle(task: Task) {
   const reopen = !!task.finished_at
   if (!reopen && !await ask({
-    title: t('将整个目录标记为可整理？', 'Mark this folder for cleanup?'),
+    title: t('标记任务结束并登记临时文件？', 'Finish the task and register temporary files?'),
     description: t(
-      '请先移出交付物、源码和需要保留的文件。标记满 ' + days.value + ' 天后，目录内符合条件的文件可被移动到废纸篓，包括启用自动整理时。',
-      'Move deliverables and anything you want to keep elsewhere first. After ' + days.value + ' days, eligible files inside may be moved to Trash, including by scheduled cleanup.'
+      '请先移出交付物、源码和需要保留的文件。仅登记结束时已有的临时文件。满 ' + days.value + ' 天后，符合条件的文件可被移入废纸篓，包括定期自动整理。之后新增或改动的文件，需撤回标记并重新结束才可整理。含 .git 或 .afterrun-keep 的目录受保护。',
+      'Move deliverables, source code and anything you want to keep elsewhere first. Only files present at finish are recorded. After ' + days.value + ' days, eligible files can move to Trash, including via scheduled cleanup. Reopen and finish again to include new or changed files. Directories containing .git or .afterrun-keep are protected.'
     ),
     files: [task.path], confirm: t('标记已结束', 'Mark finished'), caution: true,
   })) return
@@ -45,8 +46,12 @@ async function copyPath(task: Task) {
     await navigator.clipboard.writeText(task.path)
     announce(t('已复制目录路径','Folder path copied'))
   } catch {
-    const node = document.getElementById('path-' + task.id)
-    if (node) window.getSelection()?.selectAllChildren(node)
+    manualCopy.value = task.id
+    await nextTick()
+    const node = document.getElementById('path-' + task.id) as HTMLInputElement | null
+    if (!node) return
+    node.focus()
+    node.select()
     announce(t('已选中路径，按 ⌘C 复制','Path selected. Press ⌘C to copy.'))
   }
 }
@@ -56,7 +61,7 @@ async function copyPath(task: Task) {
   <div class="scroll">
     <div class="new panel">
       <h2>{{ t('为任务创建临时目录', 'Create an isolated task folder') }}</h2>
-      <p>{{ t('让编程助手把可丢弃的下载、解包和构建文件放在这里。任务进行时，AfterRun 不会清理目录中的文件。', 'Use this folder for disposable downloads, extractions and build output. AfterRun protects files while the task is active.') }}</p>
+      <p>{{ t('仅存放可丢弃的临时文件。结束时登记已有文件，之后新增或改动的文件需要撤回标记并重新结束才可整理。含 .git 或 .afterrun-keep 的目录受保护。', 'Use for disposable files only. Finishing records the files present at that time. Reopen and finish again to include new or changed files. Folders containing .git or .afterrun-keep are protected.') }}</p>
       <form class="inline" @submit.prevent="create">
         <input class="grow" v-model="name" :disabled="!!pending" maxlength="100" required :aria-label="t('任务名称','Task name')" :placeholder="t('任务名称，如客户端构建','Task name, e.g. Desktop build')"/>
         <button class="primary" :disabled="!name.trim() || !!pending"><FolderPlus/>{{ t('创建目录','Create folder') }}</button>
@@ -75,12 +80,14 @@ async function copyPath(task: Task) {
         <div class="item-text">
           <strong>{{ task.name }}</strong>
           <small>{{ task.finished_at ? t('已结束', 'Finished') : t('已创建', 'Created') }} · {{ stamp(task.finished_at || task.created_at) }}</small>
-          <div class="path" :id="'path-' + task.id">{{ task.path }}</div>
+          <input v-if="manualCopy === task.id" class="path" :id="'path-' + task.id" readonly :value="task.path"
+            :aria-label="t('完整路径', 'Full path')" @blur="manualCopy = ''"/>
+          <div v-else class="path">{{ shortPath(task.path) }}</div>
         </div>
         <div class="inline">
           <button class="icon" @click="copyPath(task)" :title="t('复制路径','Copy path')"><Copy/></button>
           <button class="icon" @click="reveal(task.path)" :disabled="!!pending" :title="t('在访达中显示','Show in Finder')"><FolderOpen/></button>
-          <button :disabled="!!pending" @click="toggle(task)">
+          <button type="button" :disabled="!!pending" @click="toggle(task)">
             <ArchiveRestore v-if="finished"/><Check v-else/>
             {{ finished ? t('撤回标记', 'Reopen') : t('标记结束','Finish') }}
           </button>
@@ -99,5 +106,6 @@ async function copyPath(task: Task) {
 .new { padding: 19px; background: var(--muted) }
 .new p { margin: 5px 0 14px; max-width: 640px; font-size: 12.5px }
 .path { margin-top: 5px; user-select: all }
+input.path { width: 100% }
 .folder { color: var(--link) }
 </style>

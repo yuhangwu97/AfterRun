@@ -90,6 +90,7 @@ impl Engine {
             receipts: cleanup::history(&self.data)?,
             tasks: tasks::tasks(&self.data)?,
             next_run: self.store.next_run()?,
+            unfinished_schedule: self.store.unfinished_attempt()?,
         })
     }
     pub fn scan(&mut self) -> Result<Scan> {
@@ -125,11 +126,13 @@ impl Engine {
         tasks::create(&self.data, name)
     }
     pub fn change_task(&mut self, id: &str, finished: bool) -> Result<()> {
-        tasks::change(&self.data, id, finished)?;
-        if self.store.latest()?.is_some() {
-            self.scan()?;
+        let id = uuid::Uuid::parse_str(id)
+            .context("Invalid task ID")?
+            .to_string();
+        if !finished {
+            self.store.withdraw_preview(&id)?;
         }
-        Ok(())
+        tasks::change(&self.data, &id, finished)
     }
     pub fn tasks(&self) -> Result<Vec<Task>> {
         tasks::tasks(&self.data)
@@ -167,9 +170,20 @@ impl Engine {
         self.after_action(receipt)
     }
     fn after_action(&mut self, mut receipt: Receipt) -> Result<Receipt> {
-        if let Err(e) = self.scan() {
-            receipt.errors.push(format!("Rescan failed: {e}"));
-            self.store.invalidate()?;
+        if self.scan().is_err() {
+            if !receipt.errors.iter().any(|s| s == cleanup::RESCAN_FAILED) {
+                receipt.errors.push(cleanup::RESCAN_FAILED.into());
+            }
+            if cleanup::record_rescan_failure(&self.data, &receipt.id).is_err() {
+                receipt
+                    .errors
+                    .push("Could not save the rescan notice".into());
+            }
+            if self.store.invalidate().is_err() {
+                receipt
+                    .errors
+                    .push("Previous preview still visible. Scan again.".into());
+            }
         }
         Ok(receipt)
     }
@@ -205,15 +219,17 @@ impl Engine {
             return Ok(None);
         }
         let cfg = self.settings()?;
+        self.store.begin_attempt()?;
         let scan = self.scan()?;
+        let ids = if cfg.automatic && scan.warnings.is_empty() {
+            cleanup::automatic_selection(&self.data, &scan.candidates)?
+        } else {
+            Vec::new()
+        };
         // Record the occurrence before mutating files. A crashed operation can
         // be inspected in history; an ambiguous cleanup must never be retried.
         self.store.advance()?;
-        let receipt = if cfg.automatic && scan.warnings.is_empty() && !scan.candidates.is_empty() {
-            let ids = cleanup::automatic_selection(&self.data, &scan.candidates)?;
-            if ids.is_empty() {
-                return Ok(Some((scan, None)));
-            }
+        let receipt = if !ids.is_empty() {
             Some(
                 self.move_items(&scan.id, &ids, true)
                     .map_err(|err| anyhow!("Scheduled cleanup: {err}"))?,
@@ -221,6 +237,7 @@ impl Engine {
         } else {
             None
         };
+        self.store.finish_attempt()?;
         Ok(Some((scan, receipt)))
     }
 }

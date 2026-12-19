@@ -7,14 +7,22 @@ import { stamp, t } from './display'
 
 const saved = computed(() => snapshot.value!.settings)
 const draft = ref<Settings>({ ...saved.value })
+const externalChange = ref(false)
+const differs = (a: Settings, b: Settings) => (Object.keys(a) as (keyof Settings)[]).some(key => a[key] !== b[key])
 const scheduled = computed(() => draft.value.cadence !== 'manual')
 const invalid = computed(() => {
   const { retention_days: days, low_space_gb: free, tool_budget_gb: budget } = draft.value
   return !Number.isInteger(days) || days < 1 || days > 365 ||
     [free, budget].some(n => !Number.isInteger(n) || n < 0 || n > 100000)
 })
+watch(saved, (next, previous) => {
+  if (!differs(previous, next)) return
+  if (!differs(draft.value, previous)) draft.value = { ...next }
+  else if (differs(draft.value, next)) externalChange.value = true
+})
 watch([draft, saved], () => {
-  dirty.value = (Object.keys(saved.value) as (keyof Settings)[]).some(key => draft.value[key] !== saved.value[key])
+  dirty.value = differs(draft.value, saved.value)
+  if (!dirty.value) externalChange.value = false
 }, { deep: true })
 watch(draft, value => {
   if (value.cadence === 'manual' || !(value.logs || value.scratch)) value.automatic = false
@@ -24,6 +32,12 @@ onBeforeUnmount(() => { dirty.value = false })
 async function save() {
   if (invalid.value || !dirty.value) return
   const next = { ...draft.value }
+  if (externalChange.value && !await ask({
+    title: t('覆盖其他地方保存的偏好？', 'Replace settings saved elsewhere?'),
+    description: t('当前草稿会替换其他地方保存的偏好。若要采用最新偏好，请取消并点“撤销更改”。',
+      'Your draft will replace the newer settings. Cancel and choose Revert to use the latest settings instead.'),
+    confirm: t('继续保存', 'Continue'), caution: true,
+  })) return
   const categories = [next.logs && t('旧诊断日志','old diagnostic logs'), next.scratch && t('已结束任务的临时文件','files from finished tasks')].filter(Boolean).join(t('、',', '))
   if (next.automatic && !await ask({
     title: t('允许定期移入废纸篓？', 'Allow scheduled moves to Trash?'),
@@ -105,6 +119,7 @@ async function save() {
     </div>
     <footer class="action-bar">
       <small v-if="invalid" class="error">{{ t('保留期须为 1–365 天，提醒阈值为 0–100000 GB 整数。','Use 1–365 days and whole limits of 0–100000 GB.') }}</small>
+      <small v-else-if="externalChange" class="warning">{{ t('其他地方已修改偏好，当前保留你的草稿。','Settings changed elsewhere. Your draft is intact.') }}</small>
       <small v-else-if="dirty">{{ t('有未保存的修改','Unsaved changes') }}</small>
       <small v-else>{{ saved.automatic ? t('自动整理已开启', 'Scheduled cleanup enabled') : t('未开启自动整理', 'Scheduled cleanup off') }}</small>
       <div class="actions">

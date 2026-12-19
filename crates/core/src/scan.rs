@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::{Candidate, Group, Scan, Settings};
 
 const MAX_CANDIDATES: usize = 5_000;
+const MAX_TASK_FILES: usize = 100_000;
 const MAX_DEPTH: usize = 80;
 const RULES: &[&str] = &[
     include_str!("../../../rules/codex.yaml"),
@@ -40,6 +41,7 @@ pub struct Root {
     pub path: PathBuf,
     pub kind: String,
     pub finished_at: Option<i64>,
+    members: HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +155,7 @@ fn catalog(home: &Path, data: &Path) -> Result<Vec<Entry>> {
                     id: rule.id,
                     path,
                     finished_at: None,
+                    members: HashSet::new(),
                     kind: if log { "log" } else { "readonly" }.into(),
                 },
             });
@@ -173,6 +176,7 @@ fn catalog(home: &Path, data: &Path) -> Result<Vec<Entry>> {
                 path,
                 kind: "task".into(),
                 finished_at: task.finished_at,
+                members: HashSet::new(),
             },
         });
     }
@@ -181,8 +185,38 @@ fn catalog(home: &Path, data: &Path) -> Result<Vec<Entry>> {
     Ok(entries)
 }
 
-pub fn roots(home: &Path, data: &Path) -> Result<Vec<Root>> {
-    Ok(catalog(home, data)?.into_iter().map(|e| e.root).collect())
+pub(crate) fn roots(home: &Path, data: &Path, items: &[Candidate]) -> Result<Vec<Root>> {
+    let mut roots: Vec<_> = catalog(home, data)?.into_iter().map(|e| e.root).collect();
+    let db = crate::tasks::open(data)?;
+    let mut stmt = db
+        .prepare("SELECT EXISTS(SELECT 1 FROM task_members WHERE task_id=?1 AND fingerprint=?2)")?;
+    for item in items {
+        let Some(task) = item.group_id.strip_prefix("task-") else {
+            continue;
+        };
+        let approved: bool = stmt.query_row((task, &item.id), |row| row.get(0))?;
+        if approved {
+            if let Some(root) = roots.iter_mut().find(|r| r.id == item.group_id) {
+                root.members.insert(item.id.clone());
+            }
+        }
+    }
+    Ok(roots)
+}
+
+// A shell override is never a write target. Recovery still needs the
+// original default path if the environment has changed since the move.
+pub(crate) fn recovery_roots(home: &Path, data: &Path) -> Result<Vec<Root>> {
+    let mut result = roots(home, data, &[])?;
+    result.retain(|root| root.id != "claude-debug");
+    result.push(Root {
+        id: "claude-debug".into(),
+        path: home.join(".claude/debug"),
+        kind: "log".into(),
+        finished_at: None,
+        members: HashSet::new(),
+    });
+    Ok(result)
 }
 
 fn uuid_name(value: &str) -> bool {
@@ -297,11 +331,14 @@ fn eligible(root: &Root, file: &Path, settings: &Settings, stat: &libc::stat, no
 
 /// Re-open the parent directory without following links and re-read the
 /// current leaf metadata. The transaction still verifies inode and open use.
-pub fn allowed(root: &Root, file: &Path, settings: &Settings) -> bool {
-    if !authorized(root, file) {
+pub fn allowed(root: &Root, file: &Path, settings: &Settings, id: &str) -> bool {
+    if !authorized(root, file) || (root.kind == "task" && !root.members.contains(id)) {
         return false;
     }
-    let Some(parent) = file.parent().and_then(|p| directory(p).ok()) else {
+    let Some(parent) = file
+        .parent()
+        .and_then(|p| unprotected_parent(&root.path, p).ok())
+    else {
         return false;
     };
     let Some(name) = file
@@ -312,6 +349,31 @@ pub fn allowed(root: &Root, file: &Path, settings: &Settings) -> bool {
     };
     stat_child(parent.as_raw_fd(), &name)
         .is_ok_and(|stat| eligible(root, file, settings, &stat, Utc::now().timestamp()))
+}
+
+fn protected(dir: RawFd) -> bool {
+    // A git worktree uses a file, a clone uses a directory. Either protects
+    // the entire subtree. Unknown/denied marker status also fails closed.
+    [c".git", c".hg", c".svn", c".afterrun-keep"]
+        .iter()
+        .any(|name| !matches!(stat_child(dir, name), Err(e) if e.kind() == io::ErrorKind::NotFound))
+}
+
+fn unprotected_parent(root: &Path, parent: &Path) -> io::Result<File> {
+    let mut folder = directory(root)?;
+    let relative = parent
+        .strip_prefix(root)
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    if protected(folder.as_raw_fd()) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    for part in relative.iter() {
+        folder = child_dir(folder.as_raw_fd(), &CString::new(part.as_bytes())?)?;
+        if protected(folder.as_raw_fd()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(folder)
 }
 
 // Open each directory without following links. Use descriptor-relative calls
@@ -442,10 +504,18 @@ struct Walker<'a> {
     seen: HashSet<(u64, u64)>,
     skipped: usize,
     limited: bool,
+    capture: Option<HashSet<String>>,
 }
 
 impl Walker<'_> {
-    fn count_file(&mut self, root: &Root, group: &mut Group, path: &Path, stat: &libc::stat) {
+    fn count_file(
+        &mut self,
+        root: &Root,
+        group: &mut Group,
+        path: &Path,
+        stat: &libc::stat,
+        excluded: bool,
+    ) {
         let dev = stat.st_dev as u64;
         if stat.st_nlink > 1 && !self.seen.insert((dev, stat.st_ino)) {
             return;
@@ -453,11 +523,17 @@ impl Walker<'_> {
         let bytes = (stat.st_blocks.max(0) as u64).saturating_mul(512);
         group.files += 1;
         group.bytes = group.bytes.saturating_add(bytes);
-        if !eligible(root, path, self.settings, stat, self.result.at) {
+        if excluded {
             return;
         }
-        if self.result.candidates.len() >= MAX_CANDIDATES {
-            self.limited = true;
+        if self.capture.is_some() {
+            if stat.st_nlink != 1
+                || stat.st_uid != unsafe { libc::geteuid() }
+                || !authorized(root, path)
+            {
+                return;
+            }
+        } else if !eligible(root, path, self.settings, stat, self.result.at) {
             return;
         }
         let Some(name) = path.to_str() else { return };
@@ -478,6 +554,21 @@ impl Walker<'_> {
             stat.st_ctime,
             stat.st_ctime_nsec,
         );
+        if let Some(members) = &mut self.capture {
+            if members.len() >= MAX_TASK_FILES {
+                self.limited = true;
+            } else {
+                members.insert(candidate.id);
+            }
+            return;
+        }
+        if root.kind == "task" && !root.members.contains(&candidate.id) {
+            return;
+        }
+        if self.result.candidates.len() >= MAX_CANDIDATES {
+            self.limited = true;
+            return;
+        }
         self.result.candidates.push(candidate);
         group.eligible = group.eligible.saturating_add(bytes);
     }
@@ -489,12 +580,17 @@ impl Walker<'_> {
         dir: File,
         path: &mut PathBuf,
         depth: usize,
+        excluded: bool,
     ) -> io::Result<()> {
         let meta = dir.metadata()?;
         if !self.seen.insert((meta.dev(), meta.ino())) {
             return Ok(());
         }
         let fd = dir.as_raw_fd();
+        let excluded = excluded || protected(fd);
+        if excluded && self.capture.is_some() {
+            return Ok(());
+        }
         let mut listing = Listing::new(dir)?;
         while let Some(name) = listing.next()? {
             if matches!(name.to_bytes(), b"." | b"..") {
@@ -510,11 +606,13 @@ impl Walker<'_> {
             }
             path.push(OsStr::from_bytes(name.to_bytes()));
             match stat.st_mode & libc::S_IFMT {
-                libc::S_IFREG => self.count_file(root, group, path, &stat),
+                libc::S_IFREG => self.count_file(root, group, path, &stat, excluded),
                 libc::S_IFDIR
                     if depth >= MAX_DEPTH
                         || child_dir(fd, name)
-                            .and_then(|child| self.walk(root, group, child, path, depth + 1))
+                            .and_then(|child| {
+                                self.walk(root, group, child, path, depth + 1, excluded)
+                            })
                             .is_err() =>
                 {
                     self.skipped += 1
@@ -530,7 +628,7 @@ impl Walker<'_> {
         let root = entry.root;
         let dir = match directory(&root.path) {
             Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return,
+            Err(e) if self.capture.is_none() && e.kind() == io::ErrorKind::NotFound => return,
             Err(_) => {
                 self.skipped += 1;
                 return;
@@ -547,7 +645,12 @@ impl Walker<'_> {
             eligible: 0,
         };
         let mut path = root.path.clone();
-        if self.walk(&root, &mut group, dir, &mut path, 0).is_err() {
+        let excluded = root.kind == "readonly"
+            || (root.kind == "task" && self.capture.is_none() && root.members.is_empty());
+        if self
+            .walk(&root, &mut group, dir, &mut path, 0, excluded)
+            .is_err()
+        {
             self.skipped += 1;
         }
         if group.files != 0 {
@@ -574,10 +677,8 @@ pub(crate) fn capacity(home: &Path) -> io::Result<(u64, u64)> {
     ))
 }
 
-pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
-    let entries = catalog(home, data)?;
-    let (free, total) = capacity(home).context("Cannot read home volume capacity")?;
-    let mut walker = Walker {
+fn new_walker(settings: &Settings, free: u64, total: u64) -> Walker<'_> {
+    Walker {
         settings,
         result: Scan {
             id: Uuid::new_v4().to_string(),
@@ -591,8 +692,55 @@ pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
         seen: HashSet::new(),
         skipped: 0,
         limited: false,
-    };
-    for entry in entries {
+        capture: None,
+    }
+}
+
+/// Freeze the metadata identities, never file bodies, of the files present
+/// at finish. Copying an old tree in later cannot inherit this authorization.
+pub(crate) fn capture_task(path: &Path, id: &str) -> Result<HashSet<String>> {
+    let settings = Settings::default();
+    let mut walker = new_walker(&settings, 0, 0);
+    walker.capture = Some(HashSet::new());
+    walker.group(Entry {
+        root: Root {
+            id: format!("task-{id}"),
+            path: path.to_owned(),
+            kind: "task".into(),
+            members: HashSet::new(),
+            finished_at: None,
+        },
+        tool: "AfterRun".into(),
+        category: "scratch".into(),
+    });
+    ensure!(
+        walker.skipped == 0,
+        "无法完整读取临时目录，任务仍受保护 · Cannot inspect the whole task. It remains protected."
+    );
+    ensure!(
+        !walker.limited,
+        "文件过多，任务仍受保护 · Task exceeds {MAX_TASK_FILES} files. It remains protected."
+    );
+    walker.capture.context("Manifest unavailable")
+}
+
+pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
+    let entries = catalog(home, data)?;
+    let (free, total) = capacity(home).context("Cannot read home volume capacity")?;
+    let mut walker = new_walker(settings, free, total);
+    // Bound the live manifest set to one eligible task, even on Macs that
+    // have built up years of finished jobs.
+    let registry = crate::tasks::open(data)?;
+    for mut entry in entries {
+        if settings.scratch
+            && entry.root.finished_at.is_some_and(|at| {
+                at <= walker.result.at - 86_400 * i64::from(settings.retention_days.max(1))
+            })
+        {
+            if let Some(id) = entry.root.id.strip_prefix("task-") {
+                entry.root.members = crate::tasks::manifest(&registry, id)?;
+            }
+        }
         walker.group(entry);
     }
     let mut result = walker.result;

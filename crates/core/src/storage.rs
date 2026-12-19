@@ -133,6 +133,11 @@ fn record_scan(db: &Connection, scan: &Scan) -> Result<()> {
          ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
         [serde_json::to_string(scan)?],
     )?;
+    // A partial walk can look like a large cleanup followed by a rebound.
+    // Show its warnings in the preview, but keep the last complete reading.
+    if !scan.warnings.is_empty() {
+        return Ok(());
+    }
     db.execute(
         "INSERT INTO daily(day, payload) VALUES(?1, ?2)
          ON CONFLICT(day) DO UPDATE SET payload=excluded.payload",
@@ -154,7 +159,7 @@ impl Store {
                      CREATE TABLE inventory(id INTEGER PRIMARY KEY CHECK(id=1),
                                             payload TEXT NOT NULL);
                      CREATE TABLE daily(day TEXT PRIMARY KEY, payload TEXT NOT NULL);
-                     PRAGMA user_version=1;",
+                     PRAGMA user_version=2;",
                 )?;
                 tx.execute(
                     "INSERT INTO preferences(id, payload) VALUES(1, ?1)",
@@ -162,9 +167,22 @@ impl Store {
                 )?;
                 tx.commit()?;
             }
-            1 => {}
+            1 => {
+                // Older previews predate finish manifests and keep markers.
+                // Preserve history, tasks and preferences. A v1 executable
+                // must not act on this profile with its former policy.
+                let tx = db.transaction()?;
+                tx.execute_batch("DELETE FROM inventory; PRAGMA user_version=2;")?;
+                tx.commit()?;
+            }
+            2 => {}
             _ => bail!("This database requires a newer AfterRun version"),
         }
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schedule_attempt(
+                id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL
+             );",
+        )?;
         // Expire old aggregates even if the app has not scanned in months.
         db.execute("DELETE FROM daily WHERE day < ?1", [oldest_day()?])?;
         Ok(Self(db))
@@ -225,6 +243,7 @@ impl Store {
                 "UPDATE preferences SET next_day=?1 WHERE id=1",
                 [next_day(&cfg.cadence, Local::now())?],
             )?;
+            tx.execute("DELETE FROM schedule_attempt", [])?;
         }
         if let Some(scan) = replacement {
             record_scan(&tx, scan)?;
@@ -242,6 +261,54 @@ impl Store {
 
     pub fn invalidate(&mut self) -> Result<()> {
         self.0.execute("DELETE FROM inventory WHERE id=1", [])?;
+        Ok(())
+    }
+
+    // A revoked task cannot remain selectable. Do this before committing a
+    // change so task success never depends on a second, unrelated scan.
+    pub(crate) fn withdraw_preview(&mut self, id: &str) -> Result<()> {
+        let Some(mut latest) = self.latest()? else {
+            return Ok(());
+        };
+        let key = format!("task-{id}");
+        let count = latest.candidates.len();
+        latest.candidates.retain(|c| c.group_id != key);
+        if count != latest.candidates.len() {
+            latest.id = uuid::Uuid::new_v4().to_string();
+            for group in &mut latest.groups {
+                if group.id == key {
+                    group.eligible = 0;
+                }
+            }
+            self.0.execute(
+                "UPDATE inventory SET payload=?1 WHERE id=1",
+                [serde_json::to_string(&latest)?],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_attempt(&self) -> Result<()> {
+        self.0.execute(
+            "INSERT OR IGNORE INTO schedule_attempt(id,started) VALUES(1,?1)",
+            [Local::now().timestamp()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn unfinished_attempt(&self) -> Result<Option<i64>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT started FROM schedule_attempt WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    pub(crate) fn finish_attempt(&self) -> Result<()> {
+        self.0.execute("DELETE FROM schedule_attempt", [])?;
         Ok(())
     }
 

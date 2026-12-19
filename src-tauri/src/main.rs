@@ -218,9 +218,18 @@ fn schedule(app: AppHandle) {
             }
             Ok(())
         });
-        if result.is_err() {
+        if let Err(e) = result {
+            if matches!(
+                e.downcast_ref::<std::fs::TryLockError>(),
+                Some(std::fs::TryLockError::WouldBlock)
+            ) {
+                std::thread::sleep(Duration::from_secs(60));
+                continue;
+            }
             // No exception payload in console logs: OS errors may include paths.
             let _ = app.emit("afterrun-schedule-error", ());
+            // A persistent I/O fault should not trigger a full tree walk every minute.
+            std::thread::sleep(Duration::from_secs(14 * 60));
         }
         std::thread::sleep(Duration::from_secs(60));
     });

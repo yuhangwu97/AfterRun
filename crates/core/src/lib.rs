@@ -140,4 +140,5 @@ pub struct Snapshot {
     pub receipts: Vec<Receipt>,
     pub tasks: Vec<Task>,
     pub next_run: Option<i64>,
+    pub unfinished_schedule: Option<i64>,
 }

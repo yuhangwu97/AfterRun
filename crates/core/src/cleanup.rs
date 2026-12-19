@@ -4,7 +4,7 @@
 //! and the receipt update does not require a directory scan or a guessed path.
 use crate::{scan, Candidate, EntryInfo, Receipt, Settings};
 use anyhow::{bail, ensure, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -168,6 +168,8 @@ struct Journal {
 }
 
 const DB: &str = "journal.sqlite3";
+pub(crate) const RESCAN_FAILED: &str =
+    "操作已记录，重新扫描失败，请手动扫描 · Action recorded. Rescan failed. Scan again manually.";
 
 impl Journal {
     fn open(data: &Path) -> Result<Self> {
@@ -199,6 +201,7 @@ impl Journal {
                 id TEXT PRIMARY KEY, scheduled INTEGER NOT NULL,
                 free_before INTEGER, free_after INTEGER
              );
+             CREATE TABLE IF NOT EXISTS rescan_failures(batch TEXT PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS entries(
                 batch TEXT NOT NULL, at INTEGER NOT NULL, position INTEGER NOT NULL,
                 payload TEXT NOT NULL, PRIMARY KEY(batch,position)
@@ -282,7 +285,7 @@ impl Journal {
         let original = Path::new(&item.path);
         let root = authorize(roots, item)?;
         ensure!(
-            scan::allowed(root, original, settings),
+            scan::allowed(root, original, settings, &item.id),
             "outside retention or category policy"
         );
         let file = pin(original, item)?;
@@ -340,13 +343,19 @@ impl Journal {
         let (stage, trash) = self.paths(id, i, entry)?;
         let from = if matches(&stage, item) { stage } else { trash };
         if matches(original, item) {
-            // Reconcile an interruption after the exclusive rename, before save.
-            entry.state = if entry.state == State::Pending {
-                State::Skipped
-            } else {
-                State::Restored
-            };
+            // A pending intent may have reached Trash and been recovered
+            // externally. Leave it uncertain, never reclassify as a safe skip.
+            if entry.state != State::Pending {
+                entry.state = State::Restored;
+            }
             return Ok(());
+        }
+        let parent = original.parent().context("invalid recovery destination")?;
+        if let Err(error) = open(parent, libc::O_DIRECTORY) {
+            if error.kind() == io::ErrorKind::NotFound {
+                bail!("原目录已不存在。请按文件清单恢复原目录，再重试 · Original folder missing. Recreate the folder shown in Files and retry.");
+            }
+            return Err(error).context("无法访问原目录，请核对权限和链接 · Check the original folder's permissions and links");
         }
         let _held = pin(&from, item)?;
         entry.state = State::Restoring;
@@ -365,15 +374,14 @@ impl Journal {
 
     fn receipt(&self, id: &str) -> Result<Receipt> {
         let (at, entries) = self.load(id)?;
-        let (scheduled, free_change) = self
-            .db
-            .query_row(
-                "SELECT scheduled,free_after-free_before FROM batches WHERE id=?1",
-                [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?
-            .unwrap_or((false, None));
+        // Older journals have entries without a corresponding batches row.
+        let (scheduled, free_change, failed) = self.db.query_row(
+            "SELECT coalesce(b.scheduled,0), b.free_after-b.free_before,
+                    EXISTS(SELECT 1 FROM rescan_failures WHERE batch=?1)
+             FROM (SELECT ?1 AS id) r LEFT JOIN batches b ON b.id=r.id",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, bool>(2)?)),
+        )?;
         let mut receipt = Receipt {
             scheduled,
             free_change,
@@ -415,6 +423,9 @@ impl Journal {
                 receipt.errors.push(format!("#{}: {reason}", i + 1));
             }
         }
+        if failed {
+            receipt.errors.push(RESCAN_FAILED.into());
+        }
         Ok(receipt)
     }
 }
@@ -432,7 +443,7 @@ pub fn apply(
         items.iter().all(|c| unique.insert((c.dev, c.ino))),
         "duplicate candidate"
     );
-    let roots = scan::roots(home, data)?;
+    let roots = scan::roots(home, data, items)?;
     let mut journal = Journal::open(data)?;
     let id = Uuid::new_v4().to_string();
     journal.begin(&id, items, scheduled, scan::capacity(home)?.0)?;
@@ -455,7 +466,7 @@ pub fn apply(
 }
 
 pub fn restore(home: &Path, data: &Path, id: &str) -> Result<Receipt> {
-    let roots = scan::roots(home, data)?;
+    let roots = scan::recovery_roots(home, data)?;
     let journal = Journal::open(data)?;
     for (i, mut entry) in journal.load(id)?.1.into_iter().enumerate() {
         if matches!(entry.state, State::Skipped | State::Restored) {
@@ -470,6 +481,23 @@ pub fn restore(home: &Path, data: &Path, id: &str) -> Result<Receipt> {
     journal.receipt(id)
 }
 
+/// The file action has already committed. Record the failed follow-up separately
+/// so replaying this notice never alters the item states or retries the move.
+pub(crate) fn record_rescan_failure(data: &Path, id: &str) -> Result<()> {
+    let journal = Journal::open(data)?;
+    let exists: bool = journal.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM entries WHERE batch=?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    ensure!(exists, "unknown receipt");
+    journal.db.execute(
+        "INSERT OR IGNORE INTO rescan_failures(batch) VALUES (?1)",
+        [id],
+    )?;
+    Ok(())
+}
+
 pub fn history(data: &Path) -> Result<Vec<Receipt>> {
     if !data.join("cleanup").join(DB).try_exists()? {
         return Ok(Vec::new());
@@ -482,22 +510,29 @@ pub fn history(data: &Path) -> Result<Vec<Receipt>> {
     batches.map(|id| journal.receipt(&id?)).collect()
 }
 
-/// The previous journal is the authority for items restored from the app.
-/// Keep these in manual previews but skip automatic moves of the same file.
+/// A user can return a file outside AfterRun, leaving its journal state Moved.
+/// Suppress repeat automatic moves for every identity except confirmed skips.
+/// Keep the working set bounded by the preview, even for long-lived journals.
 pub(crate) fn automatic_selection(data: &Path, items: &[Candidate]) -> Result<Vec<String>> {
-    let mut restored = HashSet::new();
-    if data.join("cleanup").join(DB).try_exists()? {
+    let mut eligible: HashSet<_> = items.iter().map(|item| (item.dev, item.ino)).collect();
+    if !eligible.is_empty() && data.join("cleanup").join(DB).try_exists()? {
         let journal = Journal::open(data)?;
-        let mut stmt=journal.db.prepare("SELECT payload FROM entries WHERE json_extract(payload,'$.state') IN ('Restored','Restoring')")?;
+        let mut stmt = journal.db.prepare(
+            "SELECT payload FROM entries WHERE json_extract(payload,'$.state') IS NOT 'Skipped'
+             ORDER BY rowid DESC",
+        )?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         for row in rows {
             let e: Entry = serde_json::from_str(&row?)?;
-            restored.insert((e.item.dev, e.item.ino));
+            eligible.remove(&(e.item.dev, e.item.ino));
+            if eligible.is_empty() {
+                break;
+            }
         }
     }
     Ok(items
         .iter()
-        .filter(|item| !restored.contains(&(item.dev, item.ino)))
+        .filter(|item| eligible.contains(&(item.dev, item.ino)))
         .map(|item| item.id.clone())
         .collect())
 }

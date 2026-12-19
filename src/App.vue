@@ -5,7 +5,7 @@ import {
   RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, snapshot } from './store'
+import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, snapshot, syncFailed, useSnapshotSync } from './store'
 import { stamp, t } from './display'
 import Storage from './Storage.vue'
 import Trends from './Trends.vue'
@@ -25,6 +25,7 @@ const pages = computed(() => [
   { title: t('定期与偏好', 'Settings'), icon: Settings2, component: Preferences },
 ])
 const page = ref(0)
+const syncSnapshot = useSnapshotSync()
 const current = computed(() => pages.value[page.value]!)
 async function navigate(index: number) {
   if (index === page.value || question.value || (pending.value && pending.value !== 'refresh')) return
@@ -50,13 +51,14 @@ onMounted(async () => {
   window.addEventListener('keydown', onKey)
   refresh()
   try {
-    listeners.push(await api.onRefresh(refresh))
+    listeners.push(await api.onRefresh(syncSnapshot))
     listeners.push(await api.onTrayScan(() => {
       if (pending.value || question.value) {
         error.value = t('请先完成当前操作，然后重试扫描。','Finish the current operation, then retry the scan.')
       } else void rescan()
     }))
     listeners.push(await api.onScheduleError(() => {
+      syncSnapshot()
       error.value = t('计划任务遇到问题，请查看整理记录并重新扫描。', 'A scheduled task encountered a problem. Check History and scan again.')
     }))
   }
@@ -112,6 +114,14 @@ onUnmounted(() => {
       <div v-if="error" class="banner error" role="alert">
         <CircleAlert :size="17"/><span>{{ error }}</span>
         <button class="icon" :aria-label="t('关闭','Dismiss')" @click="error = ''"><X/></button>
+      </div>
+      <div v-if="syncFailed && snapshot" class="banner warning" role="status">
+        <CircleAlert :size="17"/><span>{{ t('未能更新本机记录，当前显示上次读取的内容。','Showing the previous snapshot. Local records could not be updated.') }}</span>
+        <button :disabled="!!pending" @click="syncSnapshot">{{ t('重新读取','Retry') }}</button>
+      </div>
+      <div v-if="snapshot?.unfinished_schedule && !error && !syncFailed" class="banner warning" role="status">
+        <CircleAlert :size="17"/><span>{{ stamp(snapshot.unfinished_schedule) }} · {{ t('计划未正常完成，请先核对整理记录。', 'Scheduled run interrupted. Review History before retrying.') }}</span>
+        <button v-if="page !== 4" :disabled="!!pending" @click="navigate(4)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
       <component v-if="snapshot" :is="current.component" @history="navigate(4)" @settings="navigate(5)" />

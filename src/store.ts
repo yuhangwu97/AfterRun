@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { api, type Snapshot } from './api'
 import { language, t, setHome } from './display'
 
@@ -9,7 +9,8 @@ export const error = ref('')
 export const notice = ref('')
 export const dirty = ref(false)
 let timeout = 0
-let refreshAfter = false
+let revision = 0
+export const syncFailed = ref(false)
 
 export function announce(message: string) {
   notice.value = message
@@ -17,6 +18,7 @@ export function announce(message: string) {
   timeout = window.setTimeout(() => { notice.value = '' }, 5000)
 }
 export function accept(next: Snapshot) {
+  syncFailed.value = false
   setHome(next.home)
   snapshot.value = next
   language.value = next.settings.language
@@ -24,10 +26,10 @@ export function accept(next: Snapshot) {
   document.documentElement.dataset.theme = next.settings.theme
 }
 
-// Serialize mutating commands in the window. A tray refresh arriving during
-// an operation must not replace the user's snapshot until the operation ends.
+// Explicit operations take priority over any read already in flight.
 export async function run(kind: string, operation: () => Promise<void>) {
   if (pending.value) return false
+  revision++
   pending.value = kind
   error.value = ''
   notice.value = ''
@@ -39,19 +41,83 @@ export async function run(kind: string, operation: () => Promise<void>) {
     return false
   } finally {
     pending.value = ''
-    if (refreshAfter) {
-      refreshAfter = false
-      refresh()
-    }
   }
 }
 
 export function refresh() {
-  if (pending.value) {
-    refreshAfter = true
-    return
-  }
   void run('refresh', async () => accept(await api.state()))
+}
+
+// A foreground transition may emit focus, pageshow and visibilitychange.
+// Coalesce them into a single local state read. Never scan, disable a form,
+// clear an operation's error, or commit a response older than a user action.
+export function useSnapshotSync() {
+  let scheduled = 0
+  let clock = 0
+  let disposed = false
+  let reading = false
+  let requested = false
+  let retries = 0
+  const blocked = () => !!pending.value || !!question.value
+  function schedule(delay = 150) {
+    if (disposed || reading || blocked() || !requested) return
+    window.clearTimeout(scheduled)
+    scheduled = window.setTimeout(read, delay)
+  }
+  function request() {
+    requested = true
+    retries = 0
+    schedule()
+  }
+  async function read() {
+    if (disposed || reading || blocked() || !requested) return
+    reading = true
+    requested = false
+    const started = revision
+    let delay = 150
+    try {
+      const next = await api.state()
+      if (!disposed && !requested && started === revision && !blocked()) accept(next)
+    } catch {
+      // CLI writes may hold the cross-process lock briefly.
+      if (!disposed && started === revision && !requested) {
+        if (retries < 2) {
+          requested = true
+          delay = ++retries * 800
+        } else syncFailed.value = true
+      }
+    } finally {
+      reading = false
+      if (started !== revision) requested = true
+      schedule(delay)
+    }
+  }
+  watch([pending, question], () => schedule())
+  function foreground() {
+    if (!document.hidden && pending.value !== 'refresh') request()
+  }
+  onMounted(() => {
+    window.addEventListener('focus', foreground)
+    window.addEventListener('pageshow', foreground)
+    document.addEventListener('visibilitychange', foreground)
+    // A Mac can wake with the same webview still focused. A delayed tick
+    // detects that case without polling the database while the app is idle.
+    let previous = Date.now()
+    clock = window.setInterval(() => {
+      const now = Date.now()
+      if (now - previous > 45_000) foreground()
+      previous = now
+    }, 20_000)
+  })
+  onUnmounted(() => {
+    disposed = true
+    window.clearTimeout(scheduled)
+    window.clearInterval(clock)
+    window.removeEventListener('focus', foreground)
+    window.removeEventListener('pageshow', foreground)
+    document.removeEventListener('visibilitychange', foreground)
+  })
+  return request
 }
 
 export function rescan() {
@@ -77,6 +143,7 @@ let resolveAnswer: ((confirmed: boolean) => void) | undefined
 
 export function ask(props: Question) {
   if (question.value || pending.value) return Promise.resolve(false)
+  revision++
   question.value = props
   return new Promise<boolean>(resolve => { resolveAnswer = resolve })
 }

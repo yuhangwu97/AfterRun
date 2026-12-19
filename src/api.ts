@@ -24,7 +24,7 @@ export interface Receipt { scheduled: boolean; free_change: number|null; id: str
 export interface Point { at: number; free: number; tools: Record<string,number>; groups: Record<string,number> }
 export interface Process { pid: number; ppid: number; tool: string; name: string; cpu: number; rss: number; elapsed: number; token: string; can_stop: boolean }
 export interface Monitor { processes: Process[]; memory: number; swap: number; pressure: string }
-export interface Snapshot { home: string; settings: Settings; latest: Scan|null; points: Point[]; receipts: Receipt[]; tasks: Task[]; next_run: number|null }
+export interface Snapshot { home: string; settings: Settings; latest: Scan|null; points: Point[]; receipts: Receipt[]; tasks: Task[]; next_run: number|null; unfinished_schedule: number|null }
 export const api = {
   state: () => invoke<Snapshot>('state'),
   scan: () => invoke<Snapshot>('scan'),

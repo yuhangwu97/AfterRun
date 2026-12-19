@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { ArchiveRestore, Trash2, History, CircleCheck, CircleAlert } from 'lucide-vue-next'
 import { api, type Receipt, type EntryInfo } from './api'
 import { accept, announce, ask, pending, run, snapshot } from './store'
@@ -9,6 +9,15 @@ const records = computed(() => [...snapshot.value!.receipts].sort((a,b) => b.at-
 const opened = ref('')
 const items = shallowRef<EntryInfo[]>([])
 const limit = ref(40)
+// An external restore may change an expanded receipt while the window is away.
+watch(records, (next, previous) => {
+  if (!opened.value) return
+  const batch = (list: Receipt[]) => list.find(record => record.id === opened.value)
+  if (JSON.stringify(batch(next)) !== JSON.stringify(batch(previous))) {
+    opened.value = ''
+    items.value = []
+  }
+})
 const states = computed(() => ({
   restored: t('已恢复', 'Restored'), staged: t('等待恢复', 'Staged'), skipped: t('已跳过', 'Skipped'),
   trash: t('废纸篓', 'Trash'), unavailable: t('不可用', 'Unavailable'),
