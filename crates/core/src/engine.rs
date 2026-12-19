@@ -87,6 +87,9 @@ impl Engine {
     pub fn preview_memory(&self, id: &str) -> Result<crate::memories::Preview> {
         crate::memories::preview(&self.home, id)
     }
+    pub fn analyze_memories(&self, ids: &[String]) -> Result<crate::memories::Analysis> {
+        crate::memories::analyze(&self.home, ids)
+    }
     pub fn mcp_inventory(&self) -> Result<crate::connections::Report> {
         crate::connections::inspect(&self.home)
     }

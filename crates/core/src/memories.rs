@@ -1,12 +1,15 @@
 //! On-demand inventory of known user configuration paths. A listing never
-//! opens any file body. No caller-supplied path is used to select a preview.
+//! opens any file body. The caller selects content by metadata fingerprint.
+mod digest;
+pub use digest::{analyze, Analysis, Digest, Duplicate};
+
 use crate::scan::{child_dir, directory, stat_child, Listing};
 use anyhow::{anyhow, ensure, Result};
 use regex::Regex;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use sha2::{Digest as _, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::CString,
     fs::File,
     io::{self, Read},
@@ -136,8 +139,8 @@ struct Inventory<'a> {
     report: Report,
     seen: HashSet<(libc::dev_t, libc::ino_t)>,
     visited: usize,
-    wanted: Option<&'a str>,
-    matched: Option<String>,
+    wanted: &'a [&'a str],
+    matched: HashMap<String, String>,
 }
 
 impl Inventory<'_> {
@@ -178,8 +181,8 @@ impl Inventory<'_> {
         if !self.seen.insert((s.st_dev, s.st_ino)) {
             return;
         }
-        if self.wanted == Some(id.as_str()) {
-            self.matched = Some(relative.to_owned());
+        if self.wanted.contains(&id.as_str()) {
+            self.matched.insert(id.clone(), relative.to_owned());
         }
         let name = label.map(str::to_owned).unwrap_or_else(|| {
             let prefix = match kind {
@@ -289,7 +292,7 @@ impl Inventory<'_> {
     }
 }
 
-fn inventory(home: &Path, wanted: Option<&str>) -> Result<(Report, Option<String>)> {
+fn inventory(home: &Path, wanted: &[&str]) -> Result<(Report, HashMap<String, String>)> {
     ensure!(
         home.is_absolute() && home.parent().is_some() && unsafe { libc::geteuid() } != 0,
         "Invalid user home"
@@ -302,14 +305,14 @@ fn inventory(home: &Path, wanted: Option<&str>) -> Result<(Report, Option<String
         seen: HashSet::new(),
         visited: 0,
         wanted,
-        matched: None,
+        matched: HashMap::new(),
     };
     index.collect();
     Ok((index.report, index.matched))
 }
 
 pub fn inspect(home: &Path) -> Result<Report> {
-    inventory(home, None)
+    inventory(home, &[])
         .map(|r| r.0)
         .map_err(|_| anyhow!("无法读取本机用户目录 · Cannot inspect this user profile"))
 }
@@ -328,21 +331,32 @@ fn check_open(file: &File, path: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn selected(home: &Path, id: &str) -> Result<Preview> {
+// Resolve the entire selection before opening any file body. Content paths
+// come exclusively from this fresh inventory and never cross the API boundary.
+fn resolve(home: &Path, ids: &[&str]) -> Result<HashMap<String, String>> {
     ensure!(
-        id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        ids.iter()
+            .all(|id| id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())),
         "Invalid ID"
     );
-    let path = inventory(home, Some(id))?
-        .1
-        .ok_or_else(|| anyhow!("Not found"))?;
+    let (_, paths) = inventory(home, ids)?;
+    ensure!(paths.len() == ids.len(), "Missing or repeated ID");
+    Ok(paths)
+}
+
+fn checked_parent(home: &Path, path: &str, id: &str) -> Result<(File, CString)> {
     let root = directory(home)?;
     permitted(&root)?;
-    let (dir, name) = parent(&root, &path)?;
+    let (dir, name) = parent(&root, path)?;
     ensure!(
-        fingerprint(&path, &stat_child(dir.as_raw_fd(), &name)?).as_deref() == Some(id),
+        fingerprint(path, &stat_child(dir.as_raw_fd(), &name)?).as_deref() == Some(id),
         "Changed"
     );
+    Ok((dir, name))
+}
+
+fn selected(home: &Path, path: &str, id: &str, sensitive: &Regex) -> Result<Preview> {
+    let (dir, name) = checked_parent(home, path, id)?;
     // SAFETY: a single component resolved against a verified open directory.
     let fd = unsafe {
         libc::openat(
@@ -354,17 +368,11 @@ fn selected(home: &Path, id: &str) -> Result<Preview> {
     ensure!(fd >= 0, "Cannot open");
     // SAFETY: the newly opened descriptor is now exclusively owned by file.
     let file = unsafe { File::from_raw_fd(fd) };
-    check_open(&file, &path, id)?;
+    check_open(&file, path, id)?;
     let mut bytes = Vec::new();
     (&file).take(MAX_TEXT as u64 + 1).read_to_end(&mut bytes)?;
-    check_open(&file, &path, id)?;
-    let root = directory(home)?;
-    permitted(&root)?;
-    let (dir, name) = parent(&root, &path)?;
-    ensure!(
-        fingerprint(&path, &stat_child(dir.as_raw_fd(), &name)?).as_deref() == Some(id),
-        "Changed"
-    );
+    check_open(&file, path, id)?;
+    checked_parent(home, path, id)?;
     let truncated = bytes.len() > MAX_TEXT;
     if truncated {
         // A cut credential, PEM delimiter or UTF-8 character must not leak.
@@ -375,19 +383,19 @@ fn selected(home: &Path, id: &str) -> Result<Preview> {
         bytes.truncate(end);
     }
     ensure!(!bytes.contains(&0), "Binary file");
-    redact(std::str::from_utf8(&bytes)?, truncated)
+    Ok(redact(std::str::from_utf8(&bytes)?, truncated, sensitive))
 }
 
 pub fn preview(home: &Path, id: &str) -> Result<Preview> {
-    selected(home, id).map_err(|_| anyhow!(
-        "文件已变化或无法安全预览，请重新盘点 · File changed or unavailable for safe preview. Refresh the inventory."
-    ))
+    resolve(home, &[id])
+        .and_then(|paths| selected(home, &paths[id], id, &sensitive_patterns()?))
+        .map_err(|_| anyhow!(
+            "文件已变化或无法安全预览，请重新盘点 · File changed or unavailable for safe preview. Refresh the inventory."
+        ))
 }
 
-// Whole-line removal avoids keeping fragments of quoted values or paths with
-// spaces. Treat PEM blocks as private through their closing line or EOF.
-fn redact(input: &str, truncated: bool) -> Result<Preview> {
-    let sensitive = Regex::new(concat!(
+fn sensitive_patterns() -> Result<Regex> {
+    Ok(Regex::new(concat!(
         r"(?i)pass(?:word|phrase|wd|\b)|pwd\b|api[ _-]?key|secret|credential|token|",
         r"authorization|bearer|cookie|session[ _-]?id|private[ _-]?key|access[ _-]?key|",
         r"密码|口令|密钥|令牌|凭证|验证码|私钥|账户|账号|",
@@ -395,18 +403,65 @@ fn redact(input: &str, truncated: bool) -> Result<Preview> {
         r"[a-z0-9_+=-]{28,}|[^ \t@]+@[^ \t@]+|",
         r"(?:^|[^a-z0-9.])/[^\s]|/(?:Users|Volumes|private|var|tmp|etc|home|opt|usr)/|",
         r"[a-z]:\\|\\\\|%2f|[A-Z0-9_]{2,}\s*=\s*\S"
-    ))?;
+    ))?)
+}
+
+// Preserve masking across a sensitive heading and its following value. A
+// Markdown fence can span blank lines, as can indented YAML block scalars.
+#[derive(Default)]
+enum PrivateValue {
+    #[default]
+    None,
+    Next(usize),
+    Indented(usize),
+    Fence(char, usize),
+}
+
+impl PrivateValue {
+    fn hides(&mut self, line: &str, indent: usize) -> bool {
+        match *self {
+            Self::None => return false,
+            Self::Fence(marker, width) => {
+                if line.len() >= width && line.chars().all(|c| c == marker) {
+                    *self = Self::None;
+                }
+                return true;
+            }
+            _ if line.is_empty() => return true,
+            Self::Indented(base) if indent <= base => {
+                *self = Self::None;
+                return false;
+            }
+            Self::Next(base) | Self::Indented(base) => {
+                *self = if let Some((marker, width)) = digest::fence(line) {
+                    Self::Fence(marker, width)
+                } else if indent > base {
+                    Self::Indented(base)
+                } else {
+                    Self::None
+                };
+            }
+        }
+        true
+    }
+}
+
+// Whole-line removal avoids keeping fragments of quoted values or paths with
+// spaces. Treat PEM blocks as private through their closing line or EOF.
+fn redact(input: &str, truncated: bool, sensitive: &Regex) -> Preview {
     let mut result = Preview {
         text: String::new(),
         truncated,
         redacted: 0,
     };
     let mut pem = false;
-    let mut hide_value = false;
+    let mut private = PrivateValue::None;
     for line in input.lines() {
         let upper = line.to_ascii_uppercase();
         pem |= upper.contains("-----BEGIN ");
-        let masked = pem || hide_value || sensitive.is_match(line)
+        let indent = line.len() - line.trim_start().len();
+        let continuation = private.hides(line.trim(), indent);
+        let masked = pem || continuation || sensitive.is_match(line)
             || line.chars().any(|c| (c.is_control() && c != '\t')
                 || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'));
         let value = if masked { "[redacted]" } else { line };
@@ -419,13 +474,19 @@ fn redact(input: &str, truncated: bool) -> Result<Preview> {
         if masked {
             result.redacted += 1;
         }
-        hide_value = masked
-            && !pem
-            && (line.trim_end().ends_with([':', '=', '|', '>', '：'])
-                || (hide_value && line.trim().is_empty()));
+        if masked && !pem && !continuation {
+            let value = line.split_once(" #").map_or(line, |(v, _)| v).trim_end();
+            if value.ends_with([':', '=', '：'])
+                || value
+                    .trim_end_matches(|c: char| c == '+' || c == '-' || c.is_ascii_digit())
+                    .ends_with(['|', '>'])
+            {
+                private = PrivateValue::Next(indent);
+            }
+        }
         if upper.contains("-----END ") {
             pem = false;
         }
     }
-    Ok(result)
+    result
 }

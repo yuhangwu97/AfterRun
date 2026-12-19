@@ -10,6 +10,7 @@ use std::{
     fs::File,
     hash::BuildHasher,
     io::{self, Read},
+    net::{Ipv4Addr, Ipv6Addr},
     os::unix::{
         fs::MetadataExt,
         io::{AsRawFd, FromRawFd},
@@ -34,6 +35,8 @@ pub struct Server {
     pub disabled: bool,
     pub env: bool,
     pub headers: bool,
+    pub issues: Vec<String>,
+    pub target: Option<usize>,
 }
 
 const FILE_LIMIT: u64 = 1024 * 1024;
@@ -211,9 +214,45 @@ fn parse(path: &str, mut bytes: Vec<u8>, truncated: &mut bool) -> Option<Value> 
 struct Aliases {
     salt: RandomState,
     labels: HashMap<u64, usize>,
+    targets: HashMap<(&'static str, Vec<String>), usize>,
 }
 
 impl Aliases {
+    // Equality uses full, pre-approved literals, never a digest of an
+    // arbitrary string. Only a report-local ordinal leaves this module.
+    fn target(&mut self, tool: &str, transport: &'static str, cfg: &Value) -> Option<usize> {
+        let fields = cfg.as_object()?;
+        // Reject even empty credential fields and unrecognized options.
+        // Never compare environment, headers, auth, cwd or other settings.
+        if !fields.keys().all(|field| match field.as_str() {
+            "enabled" | "disabled" | "type" => true,
+            "command" | "args" => transport == "stdio",
+            "url" => match tool {
+                "Gemini CLI" | "Qwen Code" => transport == "sse",
+                "Codex" | "OpenCode" | "Antigravity" => transport == "http",
+                _ => matches!(transport, "http" | "sse"),
+            },
+            "httpUrl" => matches!(tool, "Gemini CLI" | "Qwen Code") && transport == "http",
+            "serverUrl" => tool == "Antigravity" && transport == "http",
+            _ => false,
+        }) {
+            return None;
+        }
+        let target = match transport {
+            "stdio" => public_command(cfg)?,
+            "http" | "sse" => {
+                let url = URL_FIELDS.iter().find_map(|&key| cfg[key].as_str())?;
+                if !endpoint(url).comparable {
+                    return None;
+                }
+                vec![url.to_owned()]
+            }
+            _ => return None,
+        };
+        let next = self.targets.len() + 1;
+        Some(*self.targets.entry((transport, target)).or_insert(next))
+    }
+
     fn public_name(&mut self, key: &str) -> String {
         const COMMON: &[&str] = &[
             "afterrun",
@@ -268,6 +307,161 @@ fn present(v: &Value) -> bool {
     }
 }
 
+// Accept only known launcher forms with no user-provided file names,
+// positional data or arbitrary flags. The exact argv still has to match.
+fn public_command(cfg: &Value) -> Option<Vec<String>> {
+    let argv: Vec<&str> = if let Some(command) = cfg["command"].as_str() {
+        let mut argv = vec![command];
+        if let Some(args) = cfg.get("args") {
+            for arg in args.as_array()? {
+                argv.push(arg.as_str()?);
+            }
+        }
+        argv
+    } else {
+        if cfg.get("args").is_some() {
+            return None;
+        }
+        cfg["command"]
+            .as_array()?
+            .iter()
+            .map(Value::as_str)
+            .collect::<Option<_>>()?
+    };
+    let accepted = match argv.as_slice() {
+        ["afterrun", "mcp"] | ["mcp-server-memory" | "mcp-server-fetch" | "mcp-server-time"] => {
+            true
+        }
+        ["npx", package] | ["npx", "-y" | "--yes", package] => matches!(
+            package.strip_suffix("@latest").unwrap_or(package),
+            "@playwright/mcp"
+                | "@upstash/context7-mcp"
+                | "chrome-devtools-mcp"
+                | "@modelcontextprotocol/server-memory"
+                | "@modelcontextprotocol/server-sequential-thinking"
+                | "@modelcontextprotocol/server-everything"
+                | "@modelcontextprotocol/server-github"
+        ),
+        ["uvx", "mcp-server-fetch" | "mcp-server-time" | "mcp-server-git"] => true,
+        _ => false,
+    };
+    accepted.then(|| argv.into_iter().map(str::to_owned).collect())
+}
+
+const URL_FIELDS: [&str; 3] = ["url", "httpUrl", "serverUrl"];
+
+#[derive(Default)]
+struct Endpoint {
+    issue: Option<&'static str>,
+    comparable: bool,
+}
+
+// A narrow syntax check, never a DNS lookup. Unknown address syntax and
+// variable references stay unclassified. No authority is returned.
+fn endpoint(url: &str) -> Endpoint {
+    let invalid = Endpoint {
+        issue: Some("invalid_url"),
+        comparable: false,
+    };
+    // A placeholder in the path or query does not hide a literal HTTP
+    // authority. Only defer the decision if the scheme or host is dynamic.
+    if url.starts_with(['%', '$', '{']) {
+        return Endpoint::default();
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return invalid;
+    };
+    let clear = scheme.eq_ignore_ascii_case("http");
+    if (!clear && !scheme.eq_ignore_ascii_case("https"))
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return invalid;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    if scheme.contains(['$', '{', '}']) || authority.contains(['$', '{', '}']) {
+        return Endpoint::default();
+    }
+    let server = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if server.contains('%') || !server.is_ascii() {
+        return Endpoint::default();
+    }
+    let (loopback, known, port) = if let Some(inner) = server.strip_prefix('[') {
+        let Some((literal, tail)) = inner.split_once(']') else {
+            return invalid;
+        };
+        let Ok(addr) = literal.parse::<Ipv6Addr>() else {
+            return invalid;
+        };
+        let loopback = addr.is_loopback() || addr.to_ipv4_mapped().is_some_and(|v| v.is_loopback());
+        (loopback, literal == "::1", tail)
+    } else {
+        let (host, port) = server.split_at(server.find(':').unwrap_or(server.len()));
+        let host = host.strip_suffix('.').unwrap_or(host);
+        if host.is_empty() || host.contains(['[', ']']) || host.split('.').any(str::is_empty) {
+            return invalid;
+        }
+        let host = host.to_ascii_lowercase();
+        if let Ok(addr) = host.parse::<Ipv4Addr>() {
+            (addr.is_loopback(), addr.is_loopback(), port)
+        } else if host
+            .split('.')
+            .all(|s| s.bytes().all(|b| b.is_ascii_digit()) || s.starts_with("0x"))
+        {
+            // Some clients allow shorthand, octal or hexadecimal IPv4.
+            // Avoid guessing whether those refer to loopback.
+            if host.split('.').count() == 4
+                && host.split('.').all(|s| !s.starts_with("0x"))
+                && host.split('.').any(|s| s.parse::<u8>().is_err())
+            {
+                return invalid;
+            }
+            return Endpoint::default();
+        } else {
+            let loopback = host == "localhost" || host.ends_with(".localhost");
+            let known = matches!(
+                host.as_str(),
+                "localhost"
+                    | "mcp.context7.com"
+                    | "api.githubcopilot.com"
+                    | "mcp.figma.com"
+                    | "mcp.notion.com"
+                    | "mcp.linear.app"
+                    | "mcp.atlassian.com"
+                    | "mcp.vercel.com"
+                    | "mcp.sentry.dev"
+                    | "mcp.supabase.com"
+                    | "mcp.stripe.com"
+                    | "mcp.exa.ai"
+                    | "developers.openai.com"
+                    | "example.com"
+                    | "mcp.example.com"
+            );
+            (loopback, known, port)
+        }
+    };
+    if !port.is_empty()
+        && !port.strip_prefix(':').is_some_and(|s| {
+            s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok_and(|n| n > 0)
+        })
+    {
+        return invalid;
+    }
+    Endpoint {
+        issue: (clear && !loopback).then_some("plain_http"),
+        comparable: known
+            && authority == server
+            && matches!(
+                path,
+                "" | "/" | "/mcp" | "/mcp/" | "/sse" | "/v1/mcp" | "/v1/sse"
+            ),
+    }
+}
+
 fn transport(tool: &str, cfg: &Value) -> &'static str {
     let command = present(&cfg["command"]);
     let url = present(&cfg["url"]);
@@ -289,6 +483,107 @@ fn transport(tool: &str, cfg: &Value) -> &'static str {
         },
         None => "unknown",
     }
+}
+
+fn command_status(tool: &str, cfg: &Value) -> (bool, bool) {
+    // (present, malformed). OpenCode packs the executable and all
+    // arguments in one array. The other supported clients use a string.
+    match cfg.get("command") {
+        None => (false, false),
+        Some(Value::String(s)) => (!s.trim().is_empty(), tool == "OpenCode"),
+        Some(Value::Array(args)) if tool == "OpenCode" => (
+            args.first().is_some_and(present),
+            args.iter().any(|arg| !arg.is_string()) || cfg.get("args").is_some(),
+        ),
+        Some(_) => (false, true),
+    }
+}
+
+fn quality(tool: &str, cfg: &Value) -> Vec<String> {
+    let mut issues = Vec::new();
+    let Some(fields) = cfg.as_object() else {
+        return vec!["invalid_format".into()];
+    };
+    let kind = cfg["type"].as_str();
+    let local = matches!(kind, Some("local" | "stdio"));
+    let remote = matches!(
+        kind,
+        Some("http" | "streamableHttp" | "streamable-http" | "sse" | "remote")
+    );
+    let (command, bad_command) = command_status(tool, cfg);
+    let mut urls = URL_FIELDS.iter().filter_map(|&key| fields.get(key));
+    let raw_url = urls.next();
+    let multiple = urls.next().is_some();
+    let url = raw_url
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let toggles = fields
+        .get("enabled")
+        .and_then(Value::as_bool)
+        .zip(fields.get("disabled").and_then(Value::as_bool));
+    if multiple
+        || ((command || local) && url.is_some())
+        || (remote && command)
+        || toggles.is_some_and(|(enabled, disabled)| enabled == disabled)
+    {
+        issues.push("conflict".into());
+    }
+    let inherited = tool == "OpenCode"
+        && !fields.is_empty()
+        && fields
+            .keys()
+            .all(|k| matches!(k.as_str(), "disabled" | "enabled"));
+    let args_only = kind.is_none() && fields.contains_key("args") && raw_url.is_none();
+    let bad_format = bad_command
+        || raw_url.is_some_and(|v| !v.is_string())
+        || ["disabled", "enabled"]
+            .iter()
+            .any(|&k| fields.get(k).is_some_and(|v| !v.is_boolean()))
+        || fields
+            .get("type")
+            .is_some_and(|v| !v.is_string() || !present(v))
+        || fields.get("args").is_some_and(|v| {
+            !v.as_array()
+                .is_some_and(|args| args.iter().all(Value::is_string))
+        })
+        || [
+            "env",
+            "environment",
+            "headers",
+            "http_headers",
+            "env_http_headers",
+        ]
+        .iter()
+        .any(|&k| fields.get(k).is_some_and(|v| !v.is_object()))
+        || (tool == "Claude Code" && raw_url.is_some() && kind.is_none())
+        || (tool == "OpenCode" && !inherited && !matches!(kind, Some("local" | "remote")))
+        || (tool == "Antigravity"
+            && (fields.contains_key("httpUrl") || fields.contains_key("sseUrl")))
+        || (!inherited
+            && !args_only
+            && kind.is_none()
+            && !fields.contains_key("command")
+            && raw_url.is_none());
+    if bad_format {
+        issues.push("invalid_format".into());
+    }
+    if !command
+        && !bad_command
+        && (local || args_only || (fields.contains_key("command") && !remote))
+    {
+        issues.push("missing_command".into());
+    }
+    if url.is_none() && (remote || raw_url.is_some()) && raw_url.is_none_or(Value::is_string) {
+        issues.push("missing_url".into());
+    }
+    // A client may support an additional transport such as WebSocket.
+    // Never apply HTTP-only syntax or security rules to such a declaration.
+    if remote || kind.is_none() {
+        if let Some(issue) = url.and_then(|s| endpoint(s).issue) {
+            issues.push(issue.into());
+        }
+    }
+    issues
 }
 
 fn listed(list: &Value, name: &str) -> bool {
@@ -326,7 +621,9 @@ impl Report {
                 self.truncated = true;
                 break;
             }
-            if !cfg.is_object() || key.trim().is_empty() {
+            if key.trim().is_empty()
+                || (tool == "OpenCode" && !cfg.is_object() && mcp.get("servers").is_none())
+            {
                 continue;
             }
             let disabled = cfg["disabled"] == true
@@ -352,14 +649,23 @@ impl Report {
             ]
             .iter()
             .any(|k| present(&cfg[*k]));
+            let issues = quality(tool, cfg);
+            let transport = transport(tool, cfg);
+            let target = if issues.iter().all(|s| s == "plain_http") {
+                aliases.target(tool, transport, cfg)
+            } else {
+                None
+            };
             self.servers.push(Server {
                 tool: tool.into(),
                 name: aliases.public_name(key),
                 scope: scope.into(),
-                transport: transport(tool, cfg).into(),
+                transport: transport.into(),
                 disabled,
                 env,
                 headers,
+                issues,
+                target,
             });
         }
     }

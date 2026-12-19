@@ -70,6 +70,10 @@ async fn memory_inventory() -> Reply<afterrun_core::memories::Report> {
     worker(|| locked(|e| e.memories())).await
 }
 #[tauri::command]
+async fn analyze_memories(ids: Vec<String>) -> Reply<afterrun_core::memories::Analysis> {
+    worker(move || locked(|e| e.analyze_memories(&ids))).await
+}
+#[tauri::command]
 async fn preview_memory(id: String) -> Reply<afterrun_core::memories::Preview> {
     worker(move || locked(|e| e.preview_memory(&id))).await
 }
@@ -486,6 +490,7 @@ fn main() {
             daily_costs_report,
             harness_catalog,
             memory_inventory,
+            analyze_memories,
             preview_memory,
             mcp_inventory,
             mcp_sessions,

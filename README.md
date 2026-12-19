@@ -8,13 +8,13 @@
 
 AfterRun is a local Mac utility for people who code with agents. It separates storage usage from cleanup eligibility, tracks changes over time and gives each disposable task its own folder. The first scan moves nothing. Scheduling, login launch and notifications are opt-in.
 
-![AfterRun local memory preview using a sample profile](docs/images/coding.png)
+![AfterRun comparing repeated lines across sample memory files](docs/images/digest.png)
 
-*Packaged desktop app with isolated sample files. [MCP inventory](docs/images/mcp.png) · [Space forecast](docs/images/forecast.png) · [Developer caches](docs/images/development.png) · [Duplicate comparison](docs/images/duplicates.png)*
+*Packaged desktop app with isolated sample files. [Memory preview](docs/images/coding.png) · [MCP review](docs/images/review.png) · [Service comparison](docs/images/overlap.png) · [Space forecast](docs/images/forecast.png) · [Developer caches](docs/images/development.png) · [Duplicate comparison](docs/images/duplicates.png)*
 
 ## Get started
 
-This is the 0.3.0 preview. Build from source on a Mac with Xcode command-line tools, Rust and Cargo (built with 1.95), Node.js 22.12+ and Corepack. Use a regular account. Do not run AfterRun with sudo.
+This is the 0.4.0 preview. Build from source on a Mac with Xcode command-line tools, Rust and Cargo (built with 1.95), Node.js 22.12+ and Corepack. Use a regular account. Do not run AfterRun with sudo.
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -26,7 +26,7 @@ pnpm package
 
 Open the disk image in `target/packages`, drag **AfterRun** to Applications and launch it. The local packaging script builds for the host architecture and applies an ad-hoc signature. It does not produce Apple-notarized downloads. For development use `pnpm desktop`. Running the web server alone does not provide filesystem or process access.
 
-**Update the app and CLI together.** Scan again to include new tools. Saving preferences, protecting a group or registering a custom folder upgrades 0.2.0 state to schema 3. Older binaries then refuse to open it. An upgrade from 0.1.0 clears that version’s preview, keeps preferences, trends, recovery records and tasks, and prevents the 0.1.0 binary from opening the upgraded profile. Tasks finished with 0.1.0 remain protected. Review, reopen and finish one again to enable cleanup.
+**Update the app and CLI together.** Version 0.4.0 uses the same local storage format as 0.3.0. Scan again to include new tools. Saving preferences, protecting a group or registering a custom folder upgrades 0.2.0 state to schema 3. Older binaries then refuse to open it. An upgrade from 0.1.0 clears that version’s preview, keeps preferences, trends, recovery records and tasks, and prevents the 0.1.0 binary from opening the upgraded profile. Tasks finished with 0.1.0 remain protected. Review, reopen and finish one again to enable cleanup.
 
 1. **Scan** the supported directories, select a tool in the legend and inspect its folders. Gray locks mean the row has no selectable files.
 2. **Review** the eligible list and confirm the exact files. Items move to the system Trash. Storage is still in use until the items are removed from Trash. AfterRun never empties it.
@@ -62,7 +62,7 @@ The default minimum age is 14 days. A task's completion and its files must both 
 
 ## Beyond cleanup
 
-- **[Coding context](docs/CODING-INSIGHTS.md)** counts memory files, instructions and skills with optional local text previews. Review MCP declarations across 14 tools and see initialized AfterRun stdio sessions. Third-party connections stay untested.
+- **[Coding context](docs/CODING-INSIGHTS.md)** counts memory files, instructions and skills. Choose **Extract & compare** to review headings, excerpts and repeated lines in up to 32 selected files. The first 16 KiB of each stays local. Masking may miss private details. Review six kinds of MCP issues, matching names and comparable targets across 14 clients. Only AfterRun sessions can register a live connection count.
 - **Trends** retain the last warning-free scan of each local day for up to 90 days. Compare tools and free disk space, inspect individual dates and identify folders that shrank and grew again. The [local forecast](docs/FORECAST.md) needs at least five complete observation dates. Unstable trends suppress predictions.
 - **Processes** groups recognizable local processes by ancestry. Inspect resident memory, average CPU, age, system pressure and swap. An exit request is available only for a small set of verifiable helpers after confirmation. The app never purges RAM or automatically kills processes.
 - **[Large & duplicate files](docs/ANALYZER.md)** ranks files in Downloads, Movies or AfterRun scratch. Only a confirmed comparison reads file contents, using hashes and a byte comparison. Results are read-only.

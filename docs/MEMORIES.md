@@ -1,8 +1,35 @@
 # 本机记忆、规则与技能 · Local memories, instructions and skills
 
-主动盘点只读取目录项和文件元数据。点击单项预览后，收工才会重新核对该项并读取有限的纯文本。此功能不发送内容给模型，不创建索引文件，不执行指令或脚本，不修改文件，也不给任何文件增加整理权限。
+主动盘点只读取目录项和文件元数据。确认单项预览或批量分析后，收工才会读取所选文件开头的有限文本。此功能不发送内容给模型，不创建索引文件，不执行指令或脚本，不修改文件，也不给任何文件增加整理权限。
 
-Inventory is on demand and reads metadata only. Selecting one preview revalidates the entry and reads a bounded text prefix. This module does not send content to a model, persist a content index, execute instructions, edit files or grant cleanup permission.
+Inventory is on demand and reads metadata only. Confirming a preview or a batch analysis allows a bounded read from the start of each selected file. This module does not send content to a model, persist a content index, execute instructions, edit files or grant cleanup permission.
+
+## 提取要点与查重 · Extract & compare
+
+先点击「分析本机配置」，再从记忆、长期指令或技能页面打开「提取要点与查重」。勾选 1 至 32 个不同文件并确认。只选一个文件也能提取要点，重复行需要至少两个文件才会出现。
+
+Choose **Inspect local configuration**, then **Extract & compare** from memory files, instructions or skills. Select 1 to 32 distinct files and confirm. A single file yields an excerpt and headings. Repeated lines require at least two files.
+
+也可以先用命令行盘点，将下方的 `FIRST_ID` 和 `SECOND_ID` 换成要比较的文件 ID。每个文件单独传入一次 `--id`。`--confirm` 允许读取选定内容。
+
+For the CLI, replace `FIRST_ID` and `SECOND_ID` with IDs from the inventory. Repeat `--id` once per selected file. The `--confirm` flag permits content reads.
+
+```sh
+afterrun memories
+afterrun analyze-memories --id FIRST_ID --id SECOND_ID --confirm
+```
+
+### 如何理解结果 · Reading the results
+
+- **收工只分析明确选定的文件。** 整批只重新盘点一次，先核对全部 ID。逐个读取前后和返回前复核所选文件。ID 重复、文件消失或变化、读取失败时，收工放弃整批结果，请重新盘点后再选。核对依据是元数据指纹，多个文件之间没有原子快照。
+- **摘录来自文件开头。** 每份文件沿用单项预览的 16 KiB 上限和整行遮盖。摘录取首个符合长度条件的正文行，最多 180 字符。另列最多 5 个 Markdown 标题，每个最多 180 字符。只有标题、模板或已遮盖内容时，摘录可能为空。`lines` 是预览范围内的行数，含空行和遮盖行。`redacted` 是遮盖行数。单项 `truncated` 表示预览范围被截断。
+- **查重比较完整长行。** 跳过能识别的标题、文件头元数据、代码围栏及其中的内容、注释、常见模板和遮盖行。候选行至少含 8 个汉字，或至少 4 个含英文字母的词且总计至少 20 个英文字母。比较时去掉首尾空白、合并连续空白，保留大小写、标点、数字和列表标记。同一行在一个文件内只计一次。按涉及文件数从多到少列出最多 100 组。任一预览截断或重复组超限时，总体 `truncated` 为真。
+- **修改前请对照上下文。** 换行、改写、复杂 Markdown 或预览范围外的内容可能被遗漏。同一句话在不同位置也可能有不同含义。分析过程只在内存中处理文本。命令行会将摘录和完整重复行写到标准输出，终端、重定向或外部日志可能保留它们。遮盖仍可能遗漏敏感信息。
+
+- **Only selected files are analyzed.** One fresh inventory resolves all IDs before any content read. Each selected file is checked before and after reading and again before returning. A duplicate ID, a missing or changed file, or an unsafe read cancels the entire result. Refresh and reselect. Metadata checks cannot provide an atomic snapshot across files.
+- **Excerpts come from the start of the file.** Each file uses the same 16 KiB preview limit and whole-line masking. The first qualifying prose line supplies up to 180 characters. Up to five Markdown headings are shown, each capped at 180 characters. An excerpt can be empty. The `lines` field counts preview lines including blank and masked lines. The `redacted` field counts masked lines. Per-file `truncated` indicates a cut preview.
+- **Matching uses complete lines.** The extractor skips recognized headings, front matter, fenced code, comments, common placeholders and masked lines. A candidate needs eight Han characters or at least four words containing a total of 20 or more English letters. Matching trims and collapses whitespace while preserving case, punctuation, numbers and list markers. Each file counts once per repeated line. Results show up to 100 groups, most files first. Overall `truncated` indicates any cut preview or omitted groups.
+- **Review the surrounding text before editing.** Line wrapping, paraphrases, complex Markdown and later text can escape detection. Identical wording can have different meanings in different contexts. The analysis works in memory. The CLI prints excerpts and complete matching lines to stdout. Terminals, redirection and external logs may retain them. Masking can miss private information.
 
 ## 覆盖范围 · Supported locations
 

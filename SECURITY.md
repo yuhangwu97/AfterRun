@@ -20,7 +20,7 @@ AfterRun runs with the current user's permissions. It never needs root or a priv
 
 - [Persistent protection](docs/RULES.md#persistent-group-protection) excludes one group ID from manual and scheduled moves. The group remains visible in usage totals. Related groups, including groups nested under the same path, remain independent. Changing protection replaces any existing inventory and invalidates its old scan ID. The mover rechecks the saved list. Protection never blocks recovery.
 - Use **Preview impact** or `afterrun schedule-preview` to check today's potential automatic scope. The preview saves no preferences or scan record and never moves files. It cannot authorize a later move. A positive estimate can appear even when automatic cleanup is disabled or a warning would block it. Actual runs check again. The separate `run-due` command can move files.
-- AfterRun 0.3.0 reads 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
+- AfterRun 0.3.0 and 0.4.0 read 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
 
 ### Optional read-only reports
 
@@ -35,7 +35,7 @@ The following reports run on demand. None can create a cleanup candidate, author
 ### Manual operations and coding data
 
 - [Image removal](docs/DOCKER-RECOVERY.md) is a separate, permanent, desktop-only action. Pause builds and tag changes and confirm external rollback needs. [Model moves](docs/MODEL-TRASH.md) require a separate header check and revalidation of an individual local file. Neither action runs on a schedule.
-- [Coding context](docs/CODING-INSIGHTS.md) parses local MCP configuration and lists memory, instruction and skill files on demand. A confirmed preview reads one file as text. Masking can miss private details. Only display this page on a private screen. Neither the text nor the configuration report enters model prompts or the stored inventory.
+- [Coding context](docs/CODING-INSIGHTS.md) parses local MCP configuration and lists memory, instruction and skill files on demand. A confirmed preview reads one file. Extract & compare reads up to 32 selected files with the same 16 KiB limit per file. CLI output may persist in terminal logs. Masking can miss private details. Only display this page on a private screen. Neither the text nor the configuration report enters model prompts or the stored inventory.
 - [Model costs](docs/COSTS.md) stores usage counts, service type, a model identifier, prices and imported daily totals locally. The two ledgers have separate removal controls. Never enter secrets as identifiers.
 - [Background scheduling](docs/SCHEDULING.md) requires explicit opt-in. Disable it before moving or uninstalling the app. Stop existing runs before changing a retention or cleanup policy.
 
@@ -88,12 +88,12 @@ Please use a private security report on GitHub when available. Otherwise ask the
 
 - [持久分组保护](docs/RULES.md#持久分组保护)按分组编号排除手动与自动移动，继续统计占用。路径嵌套的不同分组各自生效。保护变更保存后，已有清单会被替换，旧扫描编号作废。执行时再次检查保护名单。历史恢复仍可使用。
 - “试算影响”或 `afterrun schedule-preview` 仅估算当前符合条件的范围，不保存偏好、不写扫描记录、不移动文件，也不授权未来操作。关闭自动整理或出现扫描警告时仍可能看到非零估算。实际执行前会重新检查。另一个命令 `afterrun run-due` 可能移动文件。
-- 0.3.0 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
+- 0.3.0 与 0.4.0 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
 
 ### 按需操作与模型外发
 
 - [Docker 单镜像删除](docs/DOCKER-RECOVERY.md)需另行确认，无法撤销。请先暂停构建和标签变更，确认无回滚需要。[本地模型回收](docs/MODEL-TRASH.md)单独核对所选文件的头部和占用。两者均不参与定期计划。
-- [AI 编程分析](docs/CODING-INSIGHTS.md)解析本机 MCP 配置，并按确认读取单份记忆、规则或技能文件。预览遮挡可能遗漏敏感内容。正文和配置报告不进入模型请求和持久化清单。
+- [AI 编程分析](docs/CODING-INSIGHTS.md)解析本机 MCP 配置，可确认读取单份记忆、规则或技能文件，也可选择最多 32 份批量比对，每份最多读取开头 16 KiB。遮挡可能遗漏敏感内容。终端日志可能保留命令行输出。正文和配置报告不进入模型请求和持久化清单。
 - [模型成本](docs/COSTS.md)单独保留本机用量、服务类别、模型标识、单价和已导入日报。请勿将敏感信息填作标识。两类记录可分别清除。[后台计划](docs/SCHEDULING.md)须主动启用，移动或卸载应用前请先停用。
 
 - [Docker 和模型库](docs/RESOURCES.md)仅按需读取。Docker 核验本机上下文和套接字后，查询引擎版本及镜像、容器与构建缓存占用，不请求卷、不清理资源。模型库会查看文件属性、链接文本和小型 Ollama 清单，不读权重正文。无引用、未匹配或共享状态不能单独作为删除依据。

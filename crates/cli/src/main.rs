@@ -22,9 +22,18 @@ enum Command {
     Harnesses,
     /// Inventory known local memory, instruction and skill files. Metadata only.
     Memories,
+    /// Read up to 32 selected files locally and print sensitive extracts to stdout.
+    AnalyzeMemories {
+        /// File ID from 'afterrun memories'. Repeat for each selected document.
+        #[arg(long = "id", required = true)]
+        ids: Vec<String>,
+        /// Allow local content reads. Masking may miss confidential details.
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
     /// Inspect local MCP declarations. Does not start or contact servers.
     McpInventory,
-    /// Count observed, initialized connections to this version of AfterRun MCP.
+    /// Count registered AfterRun MCP sessions sharing this local profile.
     McpSessions,
     /// Add a custom home-relative tool directory to read-only inventory.
     Track { id: String, folder: String },
@@ -181,6 +190,10 @@ fn main() -> Result<()> {
     match args.command {
         Command::Harnesses => return print(afterrun_core::harnesses::catalog()),
         Command::Memories => return print(Engine::open()?.memories()?),
+        Command::AnalyzeMemories { ids, confirm } => {
+            ensure!(confirm, "Pass --confirm to read the selected documents");
+            return print(Engine::open()?.analyze_memories(&ids)?);
+        }
         Command::McpInventory => return print(Engine::open()?.mcp_inventory()?),
         Command::McpSessions => return print(Engine::open()?.mcp_sessions()?),
         Command::Wrap(args) => std::process::exit(wrap::run(args)?),

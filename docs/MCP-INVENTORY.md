@@ -16,6 +16,35 @@ Open Coding context and request an analysis, or run `afterrun mcp-inventory` for
 
 “已停用”来自明确的禁用字段、同一范围内的 Claude Code 禁用列表，或 Gemini CLI 和 Qwen Code 中明确排除该项的名称列表。其余显示“已配置”。不推算多层覆盖、通配符、企业策略、登录、权限和在线状态。环境变量与请求头仅标记是否存在已识别的非空配置字段，不展开插值。不输出参数、变量名、配置值、地址、凭据和错误原文。除少量公开服务名称外，统一显示本次报告内的编号别名，同名可在本次报告中对照。
 
+## Offline checks · 离线配置检查
+
+Each row has an `issues` array. Review these hints in the client that owns the declaration. An empty array means the checks found no recognized issue. It does not establish that the client accepts the configuration, an executable exists or a service is reachable.
+
+每行的 `issues` 列出可在原客户端核对的线索。空数组仅表示未命中已知规则，无法据此确认配置有效、程序已安装或服务在线。
+
+| Code · 代码 | What to check | 核对内容 |
+| --- | --- | --- |
+| `missing_command` | A local declaration lacks a command or the executable is blank. | 本地声明缺启动命令，或可执行程序名为空。 |
+| `missing_url` | A remote declaration lacks an address or its address is blank. | 远程声明缺地址，或地址为空。 |
+| `invalid_url` | An HTTP endpoint has an obvious syntax problem, such as a missing host or invalid port. | HTTP 地址存在明显格式错误，例如主机名缺失或端口越界。 |
+| `plain_http` | A literal HTTP address uses a non-loopback host. Review transport security before connecting. | 明文 HTTP 地址指向非回环主机，连接前请核对传输安全。 |
+| `conflict` | Competing transports, multiple address fields or contradictory enablement flags. | 启动方式、地址字段或启停标记相互冲突。 |
+| `invalid_format` | A recognized field has the wrong shape or a required transport declaration is missing. | 已识别字段的类型不符，或缺少必要的传输声明。 |
+
+The checks follow the client formats linked below. For example, [OpenCode](https://opencode.ai/docs/mcp-servers/) uses an array for a local command. A lone OpenCode enablement flag can represent a layered override and is left alone. Unknown transports and interpolated addresses receive limited checks. Loopback recognition covers literal IPv4 loopback, IPv6 loopback, IPv4-mapped loopback and [localhost names](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.3). No DNS, environment lookup or variable substitution is involved.
+
+检查依据见下方各客户端文档。例如 OpenCode 的本地命令使用数组，单独的启停标记可能用于覆盖继承配置，因此不提示缺命令或地址。未知传输和含变量的地址只作有限检查。回环识别覆盖常规 IPv4、IPv6 回环地址、映射到 IPv6 的 IPv4 回环地址及 localhost 域名。不解析 DNS，不查询进程环境变量，也不展开占位符。
+
+## Comparing declarations · 对照重复线索
+
+`target` is a positive group number assigned within one report across clients and scopes. Two rows with the same number have identical recognized transport and literal URL or identical executable and ordered arguments. The names may differ. A shared name with **two different numbers** indicates different declarations. A lone number provides no evidence of duplication. `null` means the declaration cannot be compared, including with another `null`. Never join reports by number.
+
+The comparison admits only a short list of public or loopback endpoints with standard paths and a few exact launcher forms. It excludes unknown options, credentials, header or environment fields even when empty, custom scripts, arbitrary arguments, URL user information, query strings and fragments. The report contains no target text, hashes or stable identifiers. The comparison cannot tell which account, program version or process a client will use. Check the original client before changing a declaration. AfterRun never edits or removes entries.
+
+`target` 是单次报告内跨工具、跨作用域分配的正整数。两行编号相同，表示识别到相同的传输方式和完全一致的地址，或相同的启动程序与有序参数，即使名称不同也可对照。同名且**两个有效编号不同**，表示目标声明不同。只有一行的编号不提示重复。`null` 表示无法比较，两个 `null` 也无法互相比较。编号不可跨次使用。
+
+只比较少量已知公开端点或回环地址的常规路径，以及少数明确的启动方式。含额外选项、凭据、请求头或环境字段（即使为空）、自定义脚本、任意实参、地址中的用户信息、查询串或片段的声明均不分组。报告不包含目标原文、哈希或稳定标识。重复线索无法确认实际账号、程序版本或进程相同。变更前请在原客户端核对，收工不会修改或删除配置。
+
 ## Supported default files · 固定配置位置
 
 These 16 paths for 14 tools are relative to the current user's home. The MCP inventory is independent of the [disk inventory presets](HARNESSES.md). It ignores custom roots, environment overrides, plugin discovery, cloud settings and project-local files.
