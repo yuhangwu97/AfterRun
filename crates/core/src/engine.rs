@@ -137,6 +137,15 @@ impl Engine {
         Ok(self.mcp_slots(false)?.0)
     }
     pub fn advice_preview(&self, focus: &str) -> Result<crate::advice::Preview> {
+        // Only this explicit focus inspects the coding assistant profile.
+        // Neither the preview nor the confirmation needs a disk scan.
+        if focus == "checkup" {
+            return crate::advice::checkup(
+                &self.memories()?,
+                &self.mcp_inventory()?,
+                &self.settings()?,
+            );
+        }
         let latest = self.store.latest()?.context("请先扫描 · Scan first")?;
         crate::advice::preview(&latest, &self.store.points()?, &self.settings()?, focus)
     }
@@ -147,7 +156,7 @@ impl Engine {
             settings: self.settings()?,
             latest: self.store.latest()?,
             points: self.store.points()?,
-            receipts: cleanup::history(&self.data)?,
+            receipts: self.history()?,
             tasks: tasks::tasks(&self.data)?,
             next_run: self.store.next_run()?,
             unfinished_schedule: self.store.unfinished_attempt()?,
@@ -254,7 +263,7 @@ impl Engine {
         if !finished {
             self.store.withdraw_preview(&id)?;
         }
-        tasks::change(&self.data, &id, finished)
+        tasks::change(&self.home, &self.data, &id, finished)
     }
     pub fn tasks(&self) -> Result<Vec<Task>> {
         tasks::tasks(&self.data)
@@ -266,7 +275,7 @@ impl Engine {
         tasks::archive_details(&self.data, id)
     }
     pub fn history(&self) -> Result<Vec<Receipt>> {
-        cleanup::history(&self.data)
+        cleanup::history(&self.home, &self.data)
     }
     pub fn model_trash_preview(&self, path: &str) -> Result<crate::model_trash::Preview> {
         crate::model_trash::preview(&self.home, &self.data, &self.settings()?, path)
@@ -280,7 +289,7 @@ impl Engine {
         self.move_items(scan_id, ids, false)
     }
     pub fn details(&self, id: &str) -> Result<Vec<crate::EntryInfo>> {
-        cleanup::details(&self.data, id)
+        cleanup::details(&self.home, &self.data, id)
     }
     fn move_items(&mut self, scan_id: &str, ids: &[String], scheduled: bool) -> Result<Receipt> {
         let latest = self.store.latest()?.context("请先扫描 · Scan first")?;
@@ -453,6 +462,6 @@ impl Engine {
     /// Complete the newly created task after the wrapper has released its
     /// original lock and waited for its foreground process to exit.
     pub fn finish_wrap(&self, id: &str, outcome: tasks::WrapOutcome) -> Result<()> {
-        tasks::wrapped_finish(&self.data, id, outcome)
+        tasks::wrapped_finish(&self.home, &self.data, id, outcome)
     }
 }

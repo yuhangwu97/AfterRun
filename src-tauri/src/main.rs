@@ -40,8 +40,23 @@ async fn state() -> Reply<Snapshot> {
 }
 
 #[tauri::command]
-async fn advice_preview(focus: String, endpoint: String, model: String) -> Reply<advice::Preview> {
-    worker(move || locked(|e| e.advice_preview(&focus)?.for_destination(endpoint, model))).await
+async fn advice_preview(
+    focus: String,
+    endpoint: String,
+    model: String,
+    scan_id: Option<String>,
+) -> Reply<advice::Preview> {
+    worker(move || {
+        locked(|e| {
+            let preview = e.advice_preview(&focus)?;
+            anyhow::ensure!(
+                preview.source_scan() == scan_id.as_deref(),
+                "扫描结果已更新，请刷新后重新预览 · Scan changed. Refresh and preview again."
+            );
+            preview.for_destination(endpoint, model)
+        })
+    })
+    .await
 }
 
 #[tauri::command]

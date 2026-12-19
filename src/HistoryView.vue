@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ArchiveRestore, Trash2, History, CircleCheck, CircleAlert } from 'lucide-vue-next'
 import { api, type Receipt, type EntryInfo } from './api'
-import { accept, announce, ask, pending, run, snapshot } from './store'
+import { accept, announce, ask, pending, run, snapshot, refreshAfterReceipt } from './store'
 import { bytes, stamp, t, shortPath, delta } from './display'
 
 const records = computed(() => [...snapshot.value!.receipts].sort((a,b) => b.at-a.at))
@@ -108,8 +108,8 @@ async function restore(record: Receipt, index?: number) {
       throw error
     }
     try {
-      accept(await api.state())
-      if (opened.value === record.id) items.value = await api.details(record.id)
+      if (!await refreshAfterReceipt(result)) closeFiles()
+      else if (opened.value === record.id) items.value = await api.details(record.id)
     } catch {
       closeFiles()
       throw new Error(t('恢复操作已记录，但清单刷新失败。请重新查看整理记录。', 'Recovery was recorded, but the list could not refresh. Reopen History.'))

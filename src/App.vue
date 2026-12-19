@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
-  Activity, ChartNoAxesCombined, FolderOpen, HardDrive, History, LoaderCircle,
+  Activity, BookOpen, CalendarClock, Search, ChartNoAxesCombined, FolderOpen, HardDrive, History, LoaderCircle,
   RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles, Wallet,
 } from 'lucide-vue-next'
 import { api } from './api'
@@ -18,45 +18,78 @@ import Analyzer from './Analyzer.vue'
 import Resources from './Resources.vue'
 import CostView from './CostView.vue'
 import CodingInsights from './CodingInsights.vue'
-import { BookOpen } from 'lucide-vue-next'
+import PageSwitcher from './PageSwitcher.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import './app.css'
 
-const pages = computed(() => [
-  { title: t('空间概览', 'Storage'), icon: HardDrive, component: Storage },
-  { title: t('增长趋势', 'Trends'), icon: ChartNoAxesCombined, component: Trends },
-  { title: t('后台进程', 'Processes'), icon: Activity, component: Processes },
-  { title: t('大文件与重复项', 'Large & duplicate files'), icon: ScanSearch, component: Analyzer },
-  { title: t('Docker 与模型', 'Docker & models'), icon: Boxes, component: Resources },
-  { title: t('智能分析', 'AI insights'), icon: Sparkles, component: Advisor },
-  { title: t('任务临时区', 'Task folders'), icon: FolderOpen, component: Tasks },
-  { title: t('整理记录', 'History'), icon: History, component: HistoryView },
-  { title: t('定期与偏好', 'Settings'), icon: Settings2, component: Preferences },
-  { title: t('模型成本', 'Model costs'), icon: Wallet, component: CostView },
-  { title: t('AI 编程分析', 'Coding context'), icon: BookOpen, component: CodingInsights },
-])
-const menuOrder = [0,1,2,10,3,4,5,9,6,7,8]
+// Keep page indexes stable for existing keyboard shortcuts and in-app links.
+// Both languages remain searchable regardless of the display preference.
+const tools = 'codex claude code cursor opencode gemini aider cline roo kilo continue windsurf github copilot amp qwen goose droid pi openclaw kiro antigravity trae zed junie crush hermes kimi mistral vibe codebuddy iflow qoder devin openhands auggie'
+const routes = [
+  { zh: '空间概览', en: 'Storage', icon: HardDrive, component: Storage,
+    keywords: tools + ' 磁盘 空间占用 清理 整理 文件 扫描 日志 开发缓存 浏览器 disk space cleanup scan logs caches npm cargo node rust go python pip xcode playwright chromium' },
+  { zh: '增长趋势', en: 'Trends', icon: ChartNoAxesCombined, component: Trends,
+    keywords: '增长 空间预测 历史 低空间 预警 磁盘 可用空间 disk space forecast growth budget alert' },
+  { zh: '后台进程', en: 'Processes', icon: Activity, component: Processes,
+    keywords: '活动监视器 内存 压力 交换 cpu ram monitor memory swap pid' },
+  { zh: '大文件与重复项', en: 'Large & duplicate files', icon: ScanSearch, component: Analyzer,
+    keywords: '磁盘分析 下载 影片 查重 重复文件 disk analyzer downloads movies duplicates' },
+  { zh: 'Docker 与模型', en: 'Docker & models', icon: Boxes, component: Resources,
+    keywords: '镜像 容器 本地模型 权重 构建缓存 回收 image container cache ollama lm studio gguf hugging face' },
+  { zh: '智能分析', en: 'AI insights', icon: Sparkles, component: Advisor,
+    keywords: '整理建议 增长原因 计划建议 大语言模型 服务接口 advice assistant deepseek openai ollama api llm' },
+  { zh: '任务临时区', en: 'Task folders', icon: FolderOpen, component: Tasks,
+    keywords: tools + ' 工具接入 归档 临时目录 自定义 预设 scratch agent cli archive wrap harnesses mcp' },
+  { zh: '整理记录', en: 'History', icon: History, component: HistoryView,
+    keywords: '恢复 还原 撤销 整理历史 废纸篓 计划记录 restore recover undo trash schedule runs' },
+  { zh: '定期与偏好', en: 'Settings', icon: Settings2, component: Preferences,
+    keywords: '设置 定期扫描 定时任务 计划 自动清理 保护 保留期 试算 提醒 通知 语言 主题 外观 深色 preferences schedule protect retention alerts language theme dark' },
+  { zh: '模型成本', en: 'Model costs', icon: Wallet, component: CostView,
+    keywords: '用量 费用 价格 账单 导入 统计 计费 token usage price billing import ccusage deepseek openai' },
+  { zh: '助手体检', en: 'Agent checkup', icon: BookOpen, component: CodingInsights,
+    keywords: 'ai编程分析 coding context 处理建议 诊断 记忆 长期指令 技能 配置 查重 连接 memory memories mcp server agents.md rules instructions skills codex claude code cursor gemini opencode' },
+]
+const pages = computed(() => routes.map((item, index) => ({
+  ...item, index, title: t(item.zh, item.en),
+  shortcut: index < 10 ? '⌘' + ((index + 1) % 10) : '',
+})))
+const sections = computed(() => [
+  { name: t('空间与资源', 'Storage & resources'), ids: [0, 1, 2, 3, 4] },
+  { name: t('AI 工作区', 'AI workspace'), ids: [10, 5, 9] },
+  { name: t('管理', 'Manage'), ids: [6, 7, 8] },
+].map(section => ({ name: section.name, items: section.ids.map(id => pages.value[id]!) })))
+const destinations = computed(() => sections.value.flatMap(section => section.items))
+const switching = ref(false)
+const blocked = computed(() => !!question.value || (!!pending.value && pending.value !== 'refresh'))
 const page = ref(0)
+const startWithCheckup = ref(false)
 const syncSnapshot = useSnapshotSync()
 const current = computed(() => pages.value[page.value]!)
 async function navigate(index: number, tool = '') {
-  if (index === page.value || question.value || (pending.value && pending.value !== 'refresh')) return
+  switching.value = false
+  if (index === page.value || blocked.value) return
   if (dirty.value && !await ask({
     title: t('放弃未保存的偏好？', 'Discard unsaved changes?'),
     description: t('离开后仍使用上次保存的整理规则。', 'Your previously saved rules will stay in effect.'),
     confirm: t('放弃修改', 'Discard changes'), caution: true,
   })) return
   reviewTarget.value = index === 0 ? tool : ''
+  startWithCheckup.value = index === 5 && tool === 'checkup'
   page.value = index
 }
 function onKey(event: KeyboardEvent) {
-  if (!event.metaKey || event.altKey || event.shiftKey || question.value) return
+  if (!event.metaKey || event.altKey || event.shiftKey || event.ctrlKey || question.value || event.isComposing) return
+  if (event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    if (!blocked.value && !event.repeat) switching.value = !switching.value
+    return
+  }
   if (/^[0-9]$/.test(event.key) || event.key === ',') {
     event.preventDefault()
     void navigate(event.key === ',' ? 8 : event.key === '0' ? 9 : Number(event.key) - 1)
   } else if (event.key === 'r') {
     event.preventDefault()
-    if ((page.value <= 1 || page.value === 5) && snapshot.value) void rescan()
+    if (!switching.value && (page.value <= 1 || page.value === 5) && snapshot.value) void rescan()
   }
 }
 const listeners: Array<() => void> = []
@@ -66,7 +99,7 @@ onMounted(async () => {
   try {
     listeners.push(await api.onRefresh(syncSnapshot))
     listeners.push(await api.onTrayScan(() => {
-      if (pending.value || question.value) {
+      if (pending.value || question.value || switching.value) {
         error.value = t('请先完成当前操作，然后重试扫描。','Finish the current operation, then retry the scan.')
       } else void rescan()
     }))
@@ -95,23 +128,28 @@ onUnmounted(() => {
         </svg>
         <div>AfterRun<small>{{ t('收工', 'for macOS') }}</small></div>
       </div>
+      <button class="switch-trigger" :disabled="blocked" aria-haspopup="dialog" aria-keyshortcuts="Meta+K" @click="switching = true">
+        <Search aria-hidden="true" />{{ t('查找页面', 'Find a page') }}<kbd>⌘K</kbd>
+      </button>
       <nav :aria-label="t('主导航','Main navigation')">
-        <template v-for="index in menuOrder" :key="index">
-          <h3 v-if="index === 0">{{ t('监测', 'Monitor') }}</h3>
-          <h3 v-if="index === 10">{{ t('分析', 'Inspect') }}</h3>
-          <h3 v-if="index === 6">{{ t('管理', 'Manage') }}</h3>
-          <button :aria-current="index === page ? 'page' : undefined" :title="pages[index]!.title + (index < 10 ? '  ⌘' + ((index+1)%10) : '')" @click="navigate(index)">
-            <component :is="pages[index]!.icon" :size="17" />{{ pages[index]!.title }}
-            <span v-if="index === 8 && dirty" class="unsaved" />
+        <section v-for="section in sections" :key="section.name" :aria-label="section.name">
+          <h3>{{ section.name }}</h3>
+          <button v-for="item in section.items" :key="item.index"
+            :aria-current="item.index === page ? 'page' : undefined"
+            :title="item.title + '  ' + item.shortcut" @click="navigate(item.index)">
+            <component :is="item.icon" :size="17" aria-hidden="true"/>{{ item.title }}
+            <span v-if="item.index === 8 && dirty" class="unsaved" :title="t('未保存', 'Unsaved')" />
           </button>
-        </template>
+        </section>
       </nav>
       <div class="side-bottom">
-        <div v-if="snapshot?.next_run" class="next">
-          <small>{{ t('下次扫描', 'Next scan') }}</small>
-          <strong>{{ stamp(snapshot.next_run) }}</strong>
-        </div>
-        <div class="privacy"><ShieldCheck :size="15" />{{ t('扫描数据保存在本机', 'Scans stored locally') }}</div>
+        <button v-if="snapshot?.next_run" class="next" @click="navigate(8)">
+          <CalendarClock aria-hidden="true"/>
+          <span><small>{{ t('下次扫描', 'Next scan') }}</small>
+            <strong>{{ stamp(snapshot.next_run) }}</strong>
+          </span>
+        </button>
+        <div v-else class="privacy"><ShieldCheck :size="15" />{{ t('扫描数据保存在本机', 'Scans stored locally') }}</div>
       </div>
     </aside>
     <main>
@@ -138,7 +176,10 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)" @storage="navigate(0)" @review-tool="navigate(0, $event)" @analyzer="navigate(3)" @costs="navigate(9)" />
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup } : {}"
+        @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)"
+        @checkup-advice="navigate(5, 'checkup')" @checkup="navigate(10)" @storage="navigate(0)"
+        @review-tool="navigate(0, $event)" @analyzer="navigate(3)" @costs="navigate(9)" />
       <div v-else-if="pending" class="empty"><LoaderCircle class="spin" :size="26" />{{ t('正在读取本机记录…', 'Loading local history…') }}</div>
       <div v-else class="empty">
         <CircleAlert :size="32"/><h2>{{ t('无法读取本机数据', 'Unable to read local data') }}</h2>
@@ -148,5 +189,7 @@ onUnmounted(() => {
       <div class="toast" v-if="notice" role="status"><CheckCircle2 :size="16" />{{ notice }}</div>
     </main>
     <ConfirmDialog v-if="question"/>
+    <PageSwitcher v-else-if="switching" :pages="destinations" :current="page"
+      @dismiss="switching = false" @navigate="navigate"/>
   </div>
 </template>

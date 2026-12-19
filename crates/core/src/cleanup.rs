@@ -7,6 +7,7 @@ use anyhow::{bail, ensure, Context, Result};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::{
+    cell::OnceCell,
     collections::HashSet,
     ffi::{CStr, CString},
     fs::{DirBuilder, File, Metadata, OpenOptions},
@@ -172,6 +173,21 @@ struct Entry {
     issue: Option<String>,
 }
 
+// A crash can occur after the exclusive rename but before saving Restored.
+// Only infer that outcome for display, after neither recovery source matched.
+// Resolve the authorized roots at most once for the whole history request.
+fn interrupted_restore<'a>(home: &'a Path, data: &'a Path) -> impl Fn(&Entry) -> bool + 'a {
+    let roots = OnceCell::new();
+    move |entry: &Entry| {
+        entry.state == State::Restoring
+            && roots
+                .get_or_init(|| scan::recovery_roots(home, data).ok())
+                .as_ref()
+                .is_some_and(|roots| authorize(roots, &entry.item).is_ok())
+            && matches(Path::new(&entry.item.path), &entry.item)
+    }
+}
+
 struct Journal {
     db: Connection,
     dir: PathBuf,
@@ -287,6 +303,7 @@ impl Journal {
 
     fn move_one(
         &self,
+        home: &Path,
         selection: &Selection<'_>,
         settings: &Settings,
         stage: &Path,
@@ -298,7 +315,7 @@ impl Journal {
             Selection::Regular { roots, .. } => {
                 let root = authorize(roots, item)?;
                 ensure!(
-                    root.kind != "model" && scan::allowed(root, original, settings, &item.id),
+                    root.kind != "model" && scan::allowed(home, root, original, settings, &item.id),
                     "outside retention or category policy"
                 );
             }
@@ -396,7 +413,7 @@ impl Journal {
         Ok(())
     }
 
-    fn receipt(&self, id: &str) -> Result<Receipt> {
+    fn receipt(&self, id: &str, recovered: impl Fn(&Entry) -> bool) -> Result<Receipt> {
         let (at, entries) = self.load(id)?;
         // Older journals have entries without a corresponding batches row.
         let (scheduled, free_change, failed) = self.db.query_row(
@@ -433,6 +450,9 @@ impl Journal {
                 } else if matches(&trash, &entry.item) {
                     receipt.recoverable += 1;
                     counted = true;
+                } else if recovered(entry) {
+                    receipt.restored += 1;
+                    issue = None;
                 } else if entry.state == State::Pending {
                     issue.get_or_insert("interrupted before completion");
                 } else {
@@ -528,7 +548,7 @@ fn commit(
     journal.begin(&id, items, scheduled, scan::capacity(home)?.0)?;
     for (i, mut entry) in journal.load(&id)?.1.into_iter().enumerate() {
         let (stage, _) = journal.paths(&id, i, &entry)?;
-        if let Err(error) = journal.move_one(&selection, settings, &stage, &mut entry) {
+        if let Err(error) = journal.move_one(home, &selection, settings, &stage, &mut entry) {
             if entry.state == State::Pending {
                 entry.state = State::Skipped;
             }
@@ -541,7 +561,7 @@ fn commit(
             .db
             .execute("UPDATE batches SET free_after=?1 WHERE id=?2", (after, &id))?;
     }
-    journal.receipt(&id)
+    journal.receipt(&id, interrupted_restore(home, data))
 }
 
 pub fn restore(home: &Path, data: &Path, id: &str) -> Result<Receipt> {
@@ -598,7 +618,7 @@ fn restore_selection(
         }
         journal.save(id, i, &entry)?;
     }
-    journal.receipt(id)
+    journal.receipt(id, interrupted_restore(home, data))
 }
 
 /// The file action has already committed. Record the failed follow-up separately
@@ -618,7 +638,7 @@ pub(crate) fn record_rescan_failure(data: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn history(data: &Path) -> Result<Vec<Receipt>> {
+pub fn history(home: &Path, data: &Path) -> Result<Vec<Receipt>> {
     if !data.join("cleanup").join(DB).try_exists()? {
         return Ok(Vec::new());
     }
@@ -627,7 +647,10 @@ pub fn history(data: &Path) -> Result<Vec<Receipt>> {
         .db
         .prepare("SELECT batch FROM entries GROUP BY batch ORDER BY MAX(rowid) DESC")?;
     let batches = stmt.query_map([], |row| row.get::<_, String>(0))?;
-    batches.map(|id| journal.receipt(&id?)).collect()
+    let recovered = interrupted_restore(home, data);
+    batches
+        .map(|id| journal.receipt(&id?, &recovered))
+        .collect()
 }
 
 /// A user can return a file outside AfterRun, leaving its journal state Moved.
@@ -657,9 +680,10 @@ pub(crate) fn automatic_selection(data: &Path, items: &[Candidate]) -> Result<Ve
         .collect())
 }
 
-pub(crate) fn details(data: &Path, id: &str) -> Result<Vec<EntryInfo>> {
+pub(crate) fn details(home: &Path, data: &Path, id: &str) -> Result<Vec<EntryInfo>> {
     let journal = Journal::open(data)?;
     let (_, entries) = journal.load(id)?;
+    let recovered = interrupted_restore(home, data);
     entries
         .iter()
         .enumerate()
@@ -670,6 +694,7 @@ pub(crate) fn details(data: &Path, id: &str) -> Result<Vec<EntryInfo>> {
                 State::Restored => "restored",
                 _ if matches(&stage, &entry.item) => "staged",
                 _ if matches(&trash, &entry.item) => "trash",
+                _ if recovered(entry) => "restored",
                 _ => "unavailable",
             };
             Ok(EntryInfo {

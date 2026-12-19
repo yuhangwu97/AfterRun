@@ -88,7 +88,8 @@ enum Command {
     },
     /// Preview a path-free report. Sends record local usage. Requires --model and --confirm STAMP to send.
     Advice {
-        #[arg(long, default_value="space",value_parser=["space","growth","schedule"])]
+        /// Checkup inspects document metadata and MCP declarations without a disk scan.
+        #[arg(long, default_value="space",value_parser=["space","growth","schedule","checkup"])]
         focus: String,
         #[arg(long)]
         model: Option<String>,
@@ -259,8 +260,8 @@ fn main() -> Result<()> {
                 "local" => format!("http://127.0.0.1:{}/v1", port.unwrap_or(11434)),
                 _ => anyhow::bail!("Unknown service"),
             };
-            let preview = Engine::open()?.advice_preview(&focus)?;
             let Some(stamp) = confirm else {
+                let preview = Engine::open()?.advice_preview(&focus)?;
                 return print(preview.for_destination(endpoint, model.unwrap_or_default())?);
             };
             let model = model.ok_or_else(|| anyhow::anyhow!("--confirm requires --model"))?;
@@ -273,6 +274,9 @@ fn main() -> Result<()> {
                 io::stdin().lock().take(2051).read_line(&mut key)?;
                 key.truncate(key.trim_end_matches(['\r', '\n']).len());
             }
+            // Reading a credential pipe may block. Recheck the reviewed
+            // report only once we're ready to send, then release the lock.
+            let preview = Engine::open()?.advice_preview(&focus)?;
             let answer = advice::analyze(
                 advice::Request {
                     endpoint,

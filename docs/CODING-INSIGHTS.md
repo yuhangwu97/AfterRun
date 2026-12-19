@@ -1,6 +1,8 @@
-# AI 编程分析 · Coding context
+# 助手体检 · Agent checkup
 
-打开「AI 编程分析」，点击「分析本机配置」。这是独立的本机读取操作。普通磁盘扫描、定期计划、自动整理和模型分析均不会触发。离开页面或清空本页即可丢弃结果。确认查看正文后请避免共享屏幕。
+打开「助手体检 → 开始体检」。收工在本机检查文档元数据和 MCP 声明，无需先扫描磁盘，也无需模型。普通扫描和定期计划不会触发体检。离开页面或点「清空本页」即可丢弃本页结果。
+
+先看「复核建议」。点击一类提示可直接打开对应的声明或文档。例如，某个服务突然不可用，可先看「已停用的 MCP 声明」，再核对缺失命令或地址。若结果不完整，请在原工具中检查未覆盖的位置。
 
 | 页面 | 数字代表什么 | 怎样核对 |
 | --- | --- | --- |
@@ -9,7 +11,9 @@
 | 技能 | 在支持位置发现的 SKILL.md 数量 | 只统计具备可访问说明文件的技能。不会运行配套命令。 |
 | MCP 配置 | 识别出的服务声明数 | 用户与项目作用域分别统计。查看待核对项、重复线索、明确停用项及本机收工会话。 |
 
-[记忆和技能](MEMORIES.md)与 [MCP 配置](MCP-INVENTORY.md)的读取范围各自独立。[33 个空间预设](HARNESSES.md)不代表每个工具都有相同的记忆或配置格式。所选文件的预览仅显示有限的纯文本。常见凭据会被遮盖，仍可能出现个人信息或敏感业务内容。窗口失焦会收起预览。收工不会把正文、服务配置或本页结果存入数据库或发给模型。
+[记忆和技能](MEMORIES.md)与 [MCP 配置](MCP-INVENTORY.md)的读取范围各自独立。[33 个空间预设](HARNESSES.md)不代表每个工具都有相同的记忆或配置格式。所选文件的预览仅显示有限的纯文本。常见凭据会被遮盖，仍可能出现个人信息或敏感业务内容。窗口失焦会收起预览。请在私密环境查看。正文、摘录、查重结果和服务声明都留在本机，不写入历史。
+
+**需要安排复核顺序？** 发现至少两类线索时点「用 AI 排优先级」，进入[智能分析](AI-ADVICE.md)的「助手体检」。预览和确认时都会重新盘点，不沿用筛选条件。确认前不发请求。发送的消息只有固定提示和汇总计数。模型最多选出三类已有线索，数量和建议由收工提供。返回「助手体检」后请重新体检，核对当前配置。
 
 ## 两个常见问题
 
@@ -29,7 +33,9 @@ afterrun mcp-sessions
 
 ## English
 
-Open **Coding context** and choose **Inspect local configuration**. The first three counts are [files](MEMORIES.md), not individual facts, loaded instructions or executed skills. Choose an item to confirm a limited local text preview. Masking is incomplete. Keep the screen private. Losing window focus closes the text. The inventory and text stay out of persisted reports and AI requests.
+Open **Agent checkup → Start checkup**. No disk scan or model is required. **Overview** lists local findings. Select a flag to inspect the affected documents or declarations. Memory, instruction and skill counts refer to [files](MEMORIES.md). They cannot establish which rules an assistant actually loaded. Confirm a limited preview on a private screen. Masking can miss sensitive details. Losing focus closes the text. Checkup reports stay out of history.
+
+With at least two categories, **Prioritize with AI** opens [AI insights](AI-ADVICE.md). Preview and confirmation each refresh the local inventory independently of page filters. Only the fixed prompt and counts are shared after confirmation. A model may rank up to three observed categories. AfterRun supplies the counts and next steps. Reopen Agent checkup and run it again to inspect the current setup.
 
 Choose **Extract & compare** and review the selection before reading. Select 1–32 files. The app compares qualified whole lines within the first 16 KiB per file and shows each source. Wording changes can go undetected. Focus loss clears the batch selection, search and results. A read already in progress can finish, but the page discards the response.
 

@@ -5,9 +5,11 @@ import { ArrowRight, ShieldCheck, Sparkles, LoaderCircle, ScanLine } from 'lucid
 import { ask, answer, pending, run, scan, snapshot, rescan, lastAdvice } from './store'
 import { bytes, stamp as displayTime, t, toolName } from './display'
 
-defineEmits<{storage: []; settings: []; costs: []; reviewTool: [tool:string]}>()
+const props = defineProps<{startWithCheckup?: boolean}>()
+defineEmits<{storage: []; settings: []; costs: []; checkup: []; reviewTool: [tool:string]}>()
 type Preview = { stamp: string; message: string }
-const focus = ref('space')
+const focus = ref(props.startWithCheckup ? 'checkup' : 'space')
+const checkup = computed(() => focus.value === 'checkup')
 const provider = ref('local')
 const port = ref(11434)
 const custom = ref('')
@@ -68,10 +70,13 @@ watch([focus, model, endpoint, () => scan.value?.id, () => snapshot.value?.setti
   showData.value = false
 })
 async function review() {
-  if (invalid.value || !scan.value) return
+  if (invalid.value || (!checkup.value && !scan.value)) return
   key.value = ''
   const ok = await run('preview', async () => {
-    preview.value = await invoke<Preview>('advice_preview', {focus: focus.value, endpoint: endpoint.value, model: model.value.trim()})
+    preview.value = await invoke<Preview>('advice_preview', {
+      focus: focus.value, endpoint: endpoint.value, model: model.value.trim(),
+      scanId: checkup.value ? null : scan.value?.id,
+    })
     showData.value = true
   })
   if (!ok) preview.value = undefined
@@ -79,7 +84,7 @@ async function review() {
   reviewArea.value?.scrollIntoView({block: 'nearest'})
 }
 async function send() {
-  if (!preview.value || cannotSend.value || !scan.value) return
+  if (!preview.value || cannotSend.value || (!checkup.value && !scan.value)) return
   const source = scan.value
   const stamp = preview.value.stamp
   const destination = endpoint.value
@@ -94,12 +99,15 @@ async function send() {
     confirm: t('仅发送这次', 'Send once'),
   })
   confirming = false
-  if (!confirmed || cannotSend.value) { forget(); return }
+  if (!confirmed || cannotSend.value || preview.value?.stamp !== stamp) { forget(); return }
   await run('advice', async () => {
     const request = { stamp, endpoint: destination, model: selected, key: local.value ? '' : key.value.trim(), focus: focus.value, confirm: true }
     key.value = ''
     const text = await invoke<string>('analyze_report', { request })
-    lastAdvice.value = { scanId: source.id, at: source.at, model: selected, text }
+    lastAdvice.value = {
+      scanId: checkup.value ? undefined : source?.id, focus: focus.value,
+      at: checkup.value ? Date.now() / 1000 : source!.at, model: selected, text,
+    }
     preview.value = undefined
     showData.value = false
     await nextTick()
@@ -109,14 +117,22 @@ async function send() {
 </script>
 
 <template>
-  <div v-if="!scan" class="empty">
+  <div v-if="!scan && !checkup" class="empty">
     <Sparkles :size="31"/>
     <h2>{{ t('先获取本机空间数据', 'Scan your tools first') }}</h2>
     <p>{{ t('本地统计无需联网。发送给模型前，你可以先核对每一项数据。', 'The scan runs locally. You can review every detail before sharing a summary.') }}</p>
     <button class="primary" :disabled="!!pending" @click="rescan"><ScanLine/>{{ t('开始扫描','Start scan') }}</button>
+    <button class="link" @click="focus='checkup'">{{ t('只看助手体检，无需扫描磁盘','Review agent setup without a storage scan') }}<ArrowRight/></button>
   </div>
   <div v-else class="scroll">
-    <div class="panel local-report">
+    <div v-if="checkup" class="panel local-report">
+      <div class="inline"><ShieldCheck :size="17" class="good"/>
+        <h2>{{ t('助手体检 · 先处理哪一项？','Agent checkup · What should I review first?') }}</h2>
+        <button class="link end" @click="$emit('checkup')">{{ t('查看本机体检','Open checkup') }}<ArrowRight/></button>
+      </div>
+      <p>{{ t('预览时会重新统计文档元数据和 MCP 声明。模型只能给已发现的问题排序，复核理由与操作提示由收工生成。','Preview recounts file metadata and MCP declarations. The model ranks existing findings. AfterRun provides the evidence and review steps.') }}</p>
+    </div>
+    <div v-else-if="scan" class="panel local-report">
       <div class="inline"><ShieldCheck :size="17" class="good"/><h2>{{ t('本机概览','Local summary') }}</h2>
         <button class="link end" @click="$emit('storage')">{{ t('核对文件','Review files') }}<ArrowRight/></button>
       </div>
@@ -143,7 +159,7 @@ async function send() {
     <form @submit.prevent="review" class="panel form">
       <fieldset :disabled="!!pending">
         <div class="segments">
-          <button v-for="[value,title] in [['space', t('整理建议','Cleanup')],['growth', t('增长原因','Growth')],['schedule', t('计划建议','Schedule')]]" type="button" :key="value"
+          <button v-for="[value,title] in [['space', t('整理建议','Cleanup')],['growth', t('增长原因','Growth')],['schedule', t('计划建议','Schedule')],['checkup', t('助手体检','Agent checkup')]]" type="button" :key="value"
             :aria-pressed="focus === value" @click="focus = value">{{ title }}</button>
         </div>
         <p v-if="focus === 'space'">{{ !eligible ? t('没有可整理的文件。可改选增长原因或计划建议。', 'No eligible files. Choose Growth or Schedule instead.') : t('模型只对候选工具排序。容量和整理范围由本机核对。','The model ranks tools only. Sizes and rules are verified locally.') }}</p>
@@ -161,7 +177,8 @@ async function send() {
         </div>
         <p>{{ local ? t('请先启动本机兼容服务并加载模型。收工不会自动下载模型。','Start a compatible local service with an installed model first. No models are downloaded automatically.') : t('仅使用你信任的服务。请确认计费和数据保留规则。','Use a trusted provider. Check its billing and retention policy.') }}</p>
         <div class="inline bottom">
-          <small class="grow">{{ t('只发送工具名、容量和规则摘要，不含路径、文件内容、会话或任务名。','Shares tool names, sizes and policy totals. No paths, file contents, chats or task names.') }}</small>
+          <small v-if="checkup" class="grow">{{ t('只发送预览中的统计数字和固定提示。不含记忆正文、路径、服务名或地址。','Only the previewed counts and fixed prompt are shared. No memory text, paths, server names or addresses.') }}</small>
+          <small v-else class="grow">{{ t('只发送工具名、容量和规则摘要，不含路径、文件内容、会话或任务名。','Shares tool names, sizes and policy totals. No paths, file contents, chats or task names.') }}</small>
           <button type="submit" :disabled="invalid">{{ t('预览数据','Preview data') }}</button>
         </div>
       </fieldset>
@@ -184,16 +201,20 @@ async function send() {
         <h2 class="grow">{{ t('上次模型建议','Last model advice') }} · {{ lastAdvice.model }}</h2>
         <button class="link" @click="lastAdvice = undefined">{{ t('清除', 'Clear') }}</button>
       </div>
-      <small :class="{warning: lastAdvice.scanId !== scan.id}">{{ displayTime(lastAdvice.at) }} ·
-        {{ lastAdvice.scanId !== scan.id ? t('依据较早的扫描，数据已变化','Based on an earlier scan') : t('本次扫描 · 仅保留到退出应用', 'Current scan · Kept until you quit') }}</small>
+      <small v-if="lastAdvice.focus === 'checkup'">{{ t('助手体检','Agent checkup') }} · {{ displayTime(lastAdvice.at,true) }} · {{ t('以当时的统计为准，退出应用后清除','Based on the counts at that time. Cleared on quit.') }}</small>
+      <small v-else :class="{warning: lastAdvice.scanId !== scan?.id}">{{ displayTime(lastAdvice.at) }} ·
+        {{ lastAdvice.scanId !== scan?.id ? t('依据较早的扫描，数据已变化','Based on an earlier scan') : t('本次扫描 · 仅保留到退出应用', 'Current scan · Kept until you quit') }}</small>
       <p>{{ t('建议可能有误。模型无权移动文件、执行命令或修改偏好。','Verify model advice. It cannot move files, run commands or change settings.') }}</p>
       <div class="reply">{{ lastAdvice.text }}</div>
+      <button v-if="lastAdvice.focus === 'checkup'" class="link" @click="$emit('checkup')">{{ t('回到助手体检核对原始声明','Check declarations in Agent checkup') }}<ArrowRight/></button>
     </div>
   </div>
 </template>
 <style scoped>
 .local-report, .review, .form { padding: 15px 18px }
 .local-report { background: var(--muted) }
+.local-report > p { margin-top: 9px }
+.segments { flex-wrap: wrap }
 .local-links { flex-wrap: wrap; margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 6px; gap: 4px 10px }
 .meters { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; margin-top: 12px }
 .meters strong { display: block; font-size: 19px; margin: 3px 0; overflow-wrap: anywhere }

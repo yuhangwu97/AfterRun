@@ -24,6 +24,10 @@ pub struct Report {
     pub files: usize,
     pub skipped: usize,
     pub truncated: bool,
+    // Bind a preview to the files behind the per-report aliases. Changing a
+    // private target can leave the same alias and all public counts intact.
+    #[serde(skip)]
+    pub(crate) revisions: Vec<(usize, u64, i64, i64)>,
 }
 
 #[derive(Serialize)]
@@ -63,7 +67,11 @@ const FILES: &[(&str, &str)] = &[
 
 // Every component is a literal from FILES. Verify the opened inode against
 // the pre-open stat so that a replaced file, device or FIFO cannot be read.
-fn read_config(home: &File, relative: &str, truncated: &mut bool) -> io::Result<Vec<u8>> {
+fn read_config(
+    home: &File,
+    relative: &str,
+    truncated: &mut bool,
+) -> io::Result<(Vec<u8>, libc::stat)> {
     let uid = unsafe { libc::geteuid() };
     let dev = home.metadata()?.dev();
     let mut dir = home.try_clone()?;
@@ -125,7 +133,7 @@ fn read_config(home: &File, relative: &str, truncated: &mut bool) -> io::Result<
     if buf.len() as u64 != before.st_size as u64 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(buf)
+    Ok((buf, before))
 }
 
 // OpenCode accepts comments and trailing commas. Strip them only outside
@@ -682,19 +690,22 @@ pub fn inspect(home: &Path) -> Result<Report> {
     );
     let mut report = Report::default();
     let mut aliases = Aliases::default();
-    for &(tool, path) in FILES {
+    for (index, &(tool, path)) in FILES.iter().enumerate() {
         if report.servers.len() >= SERVER_LIMIT {
             report.truncated = true;
             break;
         }
-        let bytes = match read_config(&dir, path, &mut report.truncated) {
-            Ok(bytes) => bytes,
+        let (bytes, stat) = match read_config(&dir, path, &mut report.truncated) {
+            Ok(read) => read,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(_) => {
                 report.skipped += 1;
                 continue;
             }
         };
+        report
+            .revisions
+            .push((index, stat.st_ino, stat.st_ctime, stat.st_ctime_nsec));
         let Some(data) = parse(path, bytes, &mut report.truncated) else {
             report.skipped += 1;
             continue;

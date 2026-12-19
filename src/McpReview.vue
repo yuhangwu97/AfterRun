@@ -1,26 +1,55 @@
-<script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { AlertTriangle, ChevronDown, ChevronRight, PlugZap } from 'lucide-vue-next'
-import { t, stamp } from './display'
-import { pending } from './store'
+<script lang="ts">
+import { t } from './display'
 
 export interface McpServer {
   tool:string; name:string; scope:'user'|'project'; transport:string
   disabled:boolean; env:boolean; headers:boolean; issues:string[]; target:number|null
 }
 export interface McpReport { servers:McpServer[]; files:number; skipped:number; truncated:boolean }
-const props = defineProps<{report:McpReport}>()
+export type McpGroup = 'all'|'issues'|'duplicates'|'disabled'
+export interface McpFilter { group:McpGroup; issue?:string }
+
+export function issueDescriptions(): Record<string,[string, string]> {
+  return {
+    missing_command:[t('缺少启动命令','Missing command'),t('请在来源工具中核对启动项。仅有参数无法启动本地服务。','Check the launch command in the source tool. Arguments alone cannot start a local server.')],
+    missing_url:[t('缺少服务地址','Missing URL'),t('在来源工具中核对该传输方式要求的地址字段。','Check which URL field this transport requires in the source tool.')],
+    invalid_url:[t('地址格式异常','Invalid URL'),t('核对服务地址的协议、主机和端口。收工没有访问该地址。','Check the scheme, host and port. AfterRun has not visited this address.')],
+    plain_http:[t('非回环明文 HTTP','Non-loopback HTTP'),t('确认服务商是否提供 HTTPS。明文传输时请勿发送敏感内容。','Check whether the service offers HTTPS. Avoid sending private data over plain HTTP.')],
+    conflict:[t('配置相互矛盾','Conflicting settings'),t('核对传输类型、启用选项及本地命令和远端地址是否混用。','Check transport and enable flags, and whether local and remote settings are mixed.')],
+    invalid_format:[t('字段格式需复核','Check field format'),t('请对照来源工具当前版本核对字段名、类型与必填值。','Check the field names, types and required values for this client version.')],
+  }
+}
+
+export function compareServers(servers: McpServer[]) {
+  const labels = issueDescriptions()
+  return servers.map((s,index) => {
+    const names = servers.filter(other => other.name === s.name)
+    const matching = servers.filter(other => s.target !== null && other.target === s.target)
+    const repeated = matching.length > 1
+    const sameName = names.length > 1
+    const different = s.target !== null && names.some(other=>other.target !== null && other.target !== s.target)
+    const flags = s.issues.map(issue=>labels[issue] ?? labels.invalid_format)
+    return { ...s, index, flags, sameName, repeated, different, related: [...new Set([...names, ...matching])].filter(other=>s!==other) }
+  })
+}
+</script>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
+import { AlertTriangle, ChevronDown, ChevronRight, PlugZap } from 'lucide-vue-next'
+import { stamp } from './display'
+import { pending } from './store'
+
+const props = defineProps<{report:McpReport; initial:McpFilter}>()
 const servers = computed(() => props.report.servers)
-const issueText = computed<Record<string,[string,string]>>(() => ({
-  missing_command:[t('缺少启动命令','Missing command'),t('请在来源工具中核对启动项。仅有参数无法启动本地服务。','Check the launch command in the source tool. Arguments alone cannot start a local server.')],
-  missing_url:[t('缺少服务地址','Missing URL'),t('在来源工具中核对该传输方式要求的地址字段。','Check which URL field this transport requires in the source tool.')],
-  invalid_url:[t('地址格式异常','Invalid URL'),t('核对服务地址的协议、主机和端口。收工没有访问该地址。','Check the scheme, host and port. AfterRun has not visited this address.')],
-  plain_http:[t('非回环明文 HTTP','Non-loopback HTTP'),t('确认服务商是否提供 HTTPS。明文传输时请勿发送敏感内容。','Check whether the service offers HTTPS. Avoid sending private data over plain HTTP.')],
-  conflict:[t('配置相互矛盾','Conflicting settings'),t('核对传输类型、启用选项及本地命令和远端地址是否混用。','Check transport and enable flags, and whether local and remote settings are mixed.')],
-  invalid_format:[t('字段格式需复核','Check field format'),t('请对照来源工具当前版本核对字段名、类型与必填值。','Check the field names, types and required values for this client version.')],
-}))
-const group = ref<'all'|'issues'|'duplicates'|'disabled'>('all')
+const group = ref<McpGroup>(props.initial.group)
+const issue = ref(props.initial.issue ?? '')
+const issueText = computed(issueDescriptions)
+function chooseGroup(value:McpGroup) {
+  group.value = value
+  issue.value = ''
+}
 const tool = ref('')
 const filter = ref('')
 const limit = ref(30)
@@ -50,15 +79,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange',refresh)
 })
 const tools = computed(() => [...new Set(servers.value.map(s=>s.tool))].sort())
-const rows = computed(() => servers.value.map((s,index) => {
-  const names = servers.value.filter(other => other.name === s.name)
-  const matching = servers.value.filter(other => s.target !== null && other.target === s.target)
-  const repeated = matching.length > 1
-  const sameName = names.length > 1
-  const different = s.target !== null && names.some(other=>other.target !== null && other.target !== s.target)
-  const flags = s.issues.map(issue=>issueText.value[issue] ?? issueText.value.invalid_format)
-  return { ...s, index, flags, sameName, repeated, different, related: [...new Set([...names, ...matching])].filter(other=>s!==other) }
-}))
+const rows = computed(() => compareServers(servers.value))
 const inScope = computed(() => rows.value.filter(s=>
   (!tool.value || s.tool===tool.value)
   && (s.name+' '+s.tool+' '+s.transport+' '+s.flags.map(f=>f[0]).join(' ')).toLowerCase().includes(filter.value.trim().toLowerCase())
@@ -70,11 +91,11 @@ const filters = computed(()=>[
   { id:'disabled', name:t('已停用','Disabled'), count:inScope.value.filter(s=>s.disabled).length },
 ] as const)
 const shown = computed(() => inScope.value.filter(s=>
-  group.value==='all' || (group.value==='issues' && s.flags.length)
+  group.value==='all' || (group.value==='issues' && s.flags.length && (!issue.value || s.issues.includes(issue.value)))
   || (group.value==='duplicates' && (s.sameName||s.repeated))
   || (group.value==='disabled' && s.disabled)
 ).sort((a,b)=>Number(!!b.flags.length)-Number(!!a.flags.length) || a.index-b.index))
-watch([group,tool,filter],()=>{expanded.value=undefined; limit.value=30})
+watch([group,tool,filter,issue],()=>{expanded.value=undefined; limit.value=30})
 function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t('用户','User') }
 </script>
 
@@ -88,7 +109,11 @@ function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t
       <p>{{ t('仅检查本机声明。点击服务查看复核建议。活跃数只统计收工自己的 MCP 会话，第三方连接未验证。','Local declarations only. Open a service for details. Only AfterRun sessions are counted. External connections are unverified.') }}</p>
     </div>
     <div class="segments" role="group" :aria-label="t('按状态筛选','Filter by status')">
-      <button v-for="f in filters" :key="f.id" :aria-pressed="group===f.id" @click="group=f.id">{{ f.name }} · {{ f.count }}</button>
+      <button v-for="f in filters" :key="f.id" :aria-pressed="group===f.id" @click="chooseGroup(f.id)">{{ f.name }} · {{ f.count }}</button>
+    </div>
+    <div v-if="issue" class="inline restriction">
+      <small>{{ t('仅显示','Showing only') }}</small>
+      <button class="link" @click="issue=''">{{ issueText[issue]?.[0] ?? issue }} ×</button>
     </div>
     <div class="inline search">
       <input class="grow" type="search" autocomplete="off" spellcheck="false" v-model="filter" :placeholder="t('搜索名称、工具、传输或提示','Search service, tool, transport or flag')"/>
@@ -108,7 +133,7 @@ function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t
             <small>{{ s.tool }} · {{ scope(s) }}{{ s.env?t(' · 环境变量',' · Env'):'' }}{{ s.headers?t(' · 请求头',' · Headers'):'' }}</small>
           </span>
           <span class="tags">
-            <span class="warning inline" v-if="s.flags.length"><AlertTriangle/>{{ s.flags[0][0] }}{{ s.flags.length>1?' +'+(s.flags.length-1):'' }}</span>
+            <span class="warning inline" v-if="s.flags.length"><AlertTriangle/>{{ issueText[issue]?.[0] ?? s.flags[0][0] }}{{ s.flags.length>1?' +'+(s.flags.length-1):'' }}</span>
             <span class="tag" v-if="s.different">{{ t('同名不同目标','Name, different targets') }}</span>
             <span class="tag" v-if="s.repeated">{{ t('同目标','Same target') }} #{{ s.target }}</span>
             <span class="tag" v-if="s.sameName && !s.different && !s.repeated">{{ t('同名','Same name') }}</span>
@@ -140,6 +165,8 @@ function scope(s:McpServer) { return s.scope==='project'?t('项目','Project'):t
 .head span { color:var(--green) }
 p { margin:5px 0 0 }
 .search { margin:12px 0 }
+.restriction { margin-top:6px }
+.segments { flex-wrap:wrap }
 article + article { border-top:1px solid var(--rule) }
 .line { width:100%; border:none; box-shadow:none; border-radius:0; text-align:left; background:transparent; white-space:normal }
 .line:hover, .line[aria-expanded=true] { background:var(--muted) }

@@ -647,7 +647,7 @@ fn eligible(
 
 /// Re-open the parent directory without following links and re-read the
 /// current leaf metadata. The transaction still verifies inode and open use.
-pub fn allowed(root: &Root, file: &Path, settings: &Settings, id: &str) -> bool {
+pub fn allowed(home: &Path, root: &Root, file: &Path, settings: &Settings, id: &str) -> bool {
     // Recheck current preferences even for an otherwise valid old preview.
     // Recovery only calls authorized(), so it can still restore saved files.
     if root.protected_by(settings)
@@ -656,7 +656,10 @@ pub fn allowed(root: &Root, file: &Path, settings: &Settings, id: &str) -> bool 
     {
         return false;
     }
-    let Some(parent) = file.parent().and_then(|p| unprotected_parent(root, p).ok()) else {
+    let Some((parent, false)) = file
+        .parent()
+        .and_then(|p| policy_directory(home, root, p).ok())
+    else {
         return false;
     };
     let Some(name) = file
@@ -681,10 +684,12 @@ fn present(dir: RawFd, name: &CStr) -> bool {
     !matches!(stat_child(dir, name), Err(e) if e.kind() == io::ErrorKind::NotFound)
 }
 
+const KEEP: &CStr = c".afterrun-keep";
+
 fn protected_tree(dir: RawFd) -> bool {
     // A git worktree uses a file, a clone uses a directory. Either protects
     // the entire subtree. Unknown/denied marker status also fails closed.
-    [c".git", c".hg", c".svn", c".afterrun-keep"]
+    [c".git", c".hg", c".svn", KEEP]
         .iter()
         .any(|name| present(dir, name))
 }
@@ -719,40 +724,51 @@ fn excluded_dir(root: &Root, dir: RawFd) -> bool {
     protected_tree(dir) || (root.kind == "browser" && profile_busy(dir))
 }
 
-fn unprotected_parent(root: &Root, parent: &Path) -> io::Result<File> {
-    let mut start = root.path.as_path();
-    if let Some((_, _, relative)) = cache_spec(&root.id) {
-        // Include opt-out markers on shared parents such as ~/.npm and
-        // ~/Library/Caches/pip even when a group starts further down.
-        let depth = Path::new(relative).components().count();
-        start = root
-            .path
-            .ancestors()
-            .nth(depth - 1)
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        if root.id == "browser-chromium" {
-            let user_data = start.join("Application Support/Chromium");
-            match directory(&user_data) {
-                Ok(dir) if !profile_busy(dir.as_raw_fd()) && !protected_tree(dir.as_raw_fd()) => (),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-                _ => return Err(io::ErrorKind::PermissionDenied.into()),
-            }
-        }
+// Open the same directory we check. A protected tree still contributes to
+// disk totals, but cannot supply task manifest entries or cleanup candidates.
+fn policy_directory(home: &Path, root: &Root, parent: &Path) -> io::Result<(File, bool)> {
+    if !clean_absolute(home)
+        || home.parent().is_none()
+        || root.path == home
+        || !parent.starts_with(&root.path)
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut folder = directory(start)?;
-    let relative = parent
-        .strip_prefix(start)
+    let relative = root
+        .path
+        .strip_prefix(home)
         .map_err(|_| io::ErrorKind::InvalidInput)?;
-    if excluded_dir(root, folder.as_raw_fd()) {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    for part in relative.iter() {
+    // Only the explicit keep marker applies above a log or task root.
+    // Cache roots also retain the VCS and busy-profile checks on shared parents.
+    let ancestors = if cache_spec(&root.id).is_some() {
+        0
+    } else {
+        relative.components().count().saturating_sub(1)
+    };
+    let mut folder = directory(home)?;
+    let mut excluded = present(folder.as_raw_fd(), KEEP);
+    let path = parent
+        .strip_prefix(home)
+        .map_err(|_| io::ErrorKind::InvalidInput)?;
+    for (index, component) in path.components().enumerate() {
+        let Component::Normal(part) = component else {
+            return Err(io::ErrorKind::InvalidInput.into());
+        };
         folder = child_dir(folder.as_raw_fd(), &CString::new(part.as_bytes())?)?;
-        if excluded_dir(root, folder.as_raw_fd()) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
+        excluded = excluded
+            || if index < ancestors {
+                present(folder.as_raw_fd(), KEEP)
+            } else {
+                excluded_dir(root, folder.as_raw_fd())
+            };
     }
-    Ok(folder)
+    if !excluded && root.id == "browser-chromium" {
+        excluded = match directory(&home.join("Library/Application Support/Chromium")) {
+            Ok(dir) => profile_busy(dir.as_raw_fd()) || protected_tree(dir.as_raw_fd()),
+            Err(e) => e.kind() != io::ErrorKind::NotFound,
+        };
+    }
+    Ok((folder, excluded))
 }
 
 // Open each directory without following links. Use descriptor-relative calls
@@ -878,6 +894,7 @@ pub(crate) fn matches_id(file: &Candidate, meta: &std::fs::Metadata) -> bool {
 }
 
 struct Walker<'a> {
+    home: &'a Path,
     settings: &'a Settings,
     result: Scan,
     seen: HashSet<(u64, u64)>,
@@ -975,7 +992,7 @@ impl Walker<'_> {
             return Ok(());
         }
         let fd = dir.as_raw_fd();
-        let excluded = excluded || excluded_dir(root, fd);
+        let excluded = excluded || (depth != 0 && excluded_dir(root, fd));
         if excluded && self.capture.is_some() {
             return Ok(());
         }
@@ -1014,8 +1031,21 @@ impl Walker<'_> {
 
     fn group(&mut self, entry: Entry) {
         let root = entry.root;
-        let dir = match directory(&root.path) {
-            Ok(file) => file,
+        // Even protected roots claim their directory identities before a
+        // less specific parent is visited, and contribute to disk totals.
+        let inventory_only = root.protected_by(self.settings)
+            || root.kind == "readonly"
+            || root.id == "dev-pip-wheels"
+            || (root.kind == "dev" && !self.settings.dev_cache)
+            || (root.kind == "browser" && !self.settings.browser_cache)
+            || (root.kind == "task" && self.capture.is_none() && root.members.is_empty());
+        let opened = if inventory_only {
+            directory(&root.path).map(|dir| (dir, true))
+        } else {
+            policy_directory(self.home, &root, &root.path)
+        };
+        let (dir, excluded) = match opened {
+            Ok(result) => result,
             Err(e) if self.capture.is_none() && e.kind() == io::ErrorKind::NotFound => return,
             Err(_) => {
                 self.skipped += 1;
@@ -1034,16 +1064,6 @@ impl Walker<'_> {
         };
         let mut path = root.path.clone();
         let start = self.result.candidates.len();
-        // Walk protected roots to account for their bytes and claim their
-        // directory identities before processing a less specific parent.
-        let excluded = root.protected_by(self.settings)
-            || root.kind == "readonly"
-            || root.id == "dev-pip-wheels"
-            || (root.kind == "dev" && !self.settings.dev_cache)
-            || (root.kind == "browser" && !self.settings.browser_cache)
-            || (matches!(root.kind.as_str(), "dev" | "browser")
-                && unprotected_parent(&root, &root.path).is_err())
-            || (root.kind == "task" && self.capture.is_none() && root.members.is_empty());
         if self
             .walk(&root, &mut group, dir, &mut path, 0, excluded)
             .is_err()
@@ -1101,8 +1121,9 @@ pub(crate) fn capacity(home: &Path) -> io::Result<(u64, u64)> {
     ))
 }
 
-fn new_walker(settings: &Settings, free: u64, total: u64) -> Walker<'_> {
+fn new_walker<'a>(home: &'a Path, settings: &'a Settings, free: u64, total: u64) -> Walker<'a> {
     Walker {
+        home,
         settings,
         result: Scan {
             id: Uuid::new_v4().to_string(),
@@ -1124,9 +1145,9 @@ fn new_walker(settings: &Settings, free: u64, total: u64) -> Walker<'_> {
 
 /// Freeze the metadata identities, never file bodies, of the files present
 /// at finish. Copying an old tree in later cannot inherit this authorization.
-pub(crate) fn capture_task(path: &Path, id: &str) -> Result<Vec<Candidate>> {
+pub(crate) fn capture_task(home: &Path, path: &Path, id: &str) -> Result<Vec<Candidate>> {
     let settings = Settings::default();
-    let mut walker = new_walker(&settings, 0, 0);
+    let mut walker = new_walker(home, &settings, 0, 0);
     walker.capture = Some(Vec::new());
     walker.group(Entry {
         root: Root {
@@ -1168,7 +1189,7 @@ pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
         });
     }
     let (free, total) = capacity(home).context("Cannot read home volume capacity")?;
-    let mut walker = new_walker(settings, free, total);
+    let mut walker = new_walker(home, settings, free, total);
     // Bound the live manifest set to one eligible task, even on Macs that
     // have built up years of finished jobs.
     let registry = crate::tasks::open(data)?;

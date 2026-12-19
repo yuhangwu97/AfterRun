@@ -13,7 +13,7 @@ interface Preview {
 }
 
 const props = defineProps<{ model: LocalModel; report: ModelReport }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: [receipt: Receipt] }>()
 const busy = ref(false)
 const issue = ref('')
 let disposed = false
@@ -87,7 +87,7 @@ async function review() {
       issue.value = error.value
       return
     }
-    emit('changed')
+    emit('changed', receipt)
     const name = preview.path.split('/').pop()
     if (receipt.moved === 1 && receipt.recoverable === 1 && receipt.errors.length === 0) {
       announce(t('已移入废纸篓，可从整理记录恢复', 'Moved to Trash. Restore from History') + ' · ' + name)

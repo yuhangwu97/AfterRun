@@ -276,26 +276,37 @@ pub(crate) fn create(data: &Path, name: &str) -> Result<Task> {
     })
 }
 
-pub(crate) fn change(data: &Path, id: &str, finished: bool) -> Result<()> {
-    transition(data, id, finished, None)
+pub(crate) fn change(home: &Path, data: &Path, id: &str, finished: bool) -> Result<()> {
+    transition(home, data, id, finished, None)
 }
 
-pub(crate) fn wrapped_finish(data: &Path, id: &str, outcome: WrapOutcome) -> Result<()> {
-    transition(data, id, true, Some(outcome))
+pub(crate) fn wrapped_finish(
+    home: &Path,
+    data: &Path,
+    id: &str,
+    outcome: WrapOutcome,
+) -> Result<()> {
+    transition(home, data, id, true, Some(outcome))
 }
 
-fn transition(data: &Path, id: &str, finished: bool, wrapped: Option<WrapOutcome>) -> Result<()> {
+fn transition(
+    home: &Path,
+    data: &Path,
+    id: &str,
+    finished: bool,
+    wrapped: Option<WrapOutcome>,
+) -> Result<()> {
     let id = Uuid::parse_str(id).context("Invalid task ID")?.to_string();
     let path = data.join("scratch").join(&id);
     if finished {
         ensure!(
-            path.is_dir() && path.canonicalize()? == path,
+            crate::scan::directory(&path).is_ok() && path.canonicalize()? == path,
             "Scratch directory is unavailable or linked"
         );
     }
     let mut db = open(data)?;
     let members = if finished {
-        crate::scan::capture_task(&path, &id)?
+        crate::scan::capture_task(home, &path, &id)?
     } else {
         Vec::new()
     };

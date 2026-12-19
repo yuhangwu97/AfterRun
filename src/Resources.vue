@@ -3,8 +3,8 @@ import { computed, ref, shallowRef } from 'vue'
 import { Box, Boxes, CircleAlert, FolderSearch, HardDrive, Layers, LoaderCircle, LockKeyhole, RotateCw, ScanLine } from 'lucide-vue-next'
 import { bytes, shortPath, stamp, t } from './display'
 import { resources, type DockerReport, type ModelReport } from './resources'
-import { run, pending, accept } from './store'
-import { api } from './api'
+import { run, pending, refreshAfterReceipt } from './store'
+import type { Receipt } from './api'
 import ModelTrash from './ModelTrash.vue'
 import DockerCleanup from './DockerCleanup.vue'
 
@@ -40,10 +40,10 @@ async function load() {
   if (busy.value || pending.value) return
   await run('resources', loadTab)
 }
-async function modelChanged() {
+async function modelChanged(receipt: Receipt) {
   await run('resources', async () => {
+    await refreshAfterReceipt(receipt)
     await loadTab()
-    accept(await api.state())
   })
 }
 async function loadTab() {

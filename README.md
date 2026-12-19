@@ -1,20 +1,49 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128.png" width="92" alt="AfterRun">
+  <img src="src-tauri/icons/128x128.png" width="80" alt="AfterRun app icon">
 </p>
 
 <h1 align="center">AfterRun · 收工</h1>
-<p align="center">See where your coding agents leave files. Keep the work you care about.</p>
-<p align="center">macOS 13+ · Rust + Tauri + Vue · Apache-2.0 · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><strong>Your coding agent finished. What stayed on your Mac?</strong></p>
+<p align="center">
+  <a href="https://yuhangwu97.github.io/AfterRun/">Product tour</a> ·
+  <a href="#build-on-macos">Build on macOS</a> ·
+  <a href="docs/HARNESSES.md">Supported tools</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
 
-AfterRun is a local Mac utility for people who code with agents. It separates storage usage from cleanup eligibility, tracks changes over time and gives each disposable task its own folder. The first scan moves nothing. Scheduling, login launch and notifications are opt-in.
+AfterRun shows how much space Codex, Claude Code, Cursor and other coding tools use, which folders keep growing and which files you can move to Trash. Your first scan reads file metadata and moves nothing. Chats, worktrees and settings stay put.
 
-![AfterRun comparing repeated lines across sample memory files](docs/images/digest.png)
+<p align="center">
+  <a href="docs/images/forecast-en.png"><img src="docs/images/forecast-en.png" width="860" alt="AfterRun showing eight days of disk readings, a five-day forecast and a breakdown of growth by tool"></a>
+  <br>
+  <sub>Mac app with sample data · 30 GB free, down 2 GB a day. At that pace, a 20 GB alert is five days away.</sub>
+</p>
 
-*Packaged desktop app with isolated sample files. [Memory preview](docs/images/coding.png) · [MCP review](docs/images/review.png) · [Service comparison](docs/images/overlap.png) · [Space forecast](docs/images/forecast.png) · [Developer caches](docs/images/development.png) · [Duplicate comparison](docs/images/duplicates.png)*
+<p align="center">macOS 13+ · English and Simplified Chinese · No account or telemetry · <a href="LICENSE">Apache 2.0</a></p>
 
-## Get started
+## Meet Agent checkup
 
-This is the 0.4.0 preview. Build from source on a Mac with Xcode command-line tools, Rust and Cargo (built with 1.95), Node.js 22.12+ and Corepack. Use a regular account. Do not run AfterRun with sudo.
+[See a sample checkup](docs/images/checkup-en.png) · [What AfterRun checks](docs/CODING-INSIGHTS.md)
+
+Press **⌘K**, search for **MCP**, then choose **Agent checkup**. Start a local review to spot conflicting settings, repeated service names and documents worth revisiting. Open a finding to see the matching entries.
+
+With multiple categories, you can choose **Prioritize with AI**. You see the exact counts before sending. The model can rank up to three observed findings. AfterRun supplies the evidence and next steps locally. Memory text, server names and URLs stay on your Mac.
+
+## Start with a question
+
+**What grew since last week?** Filter Storage by tool and reveal folders in Finder. Explore [33 presets](docs/HARNESSES.md) or add a read-only folder in **Task folders → Harnesses**. Trends keeps 90 days of history and can [forecast when you’ll reach a limit](docs/FORECAST.md) after five complete observation days. Unstable trends get no date.
+
+**Did I give two assistants the same instructions?** In [Agent checkup](docs/CODING-INSIGHTS.md), count memory files, instructions and skills. Select up to 32 files and confirm **Extract & compare**. The [local comparison](docs/MEMORIES.md) shows headings, excerpts and repeated lines from the first 16 KiB of each file. Masking can miss sensitive details. Losing focus clears batch results.
+
+**Do both editors use the same MCP server?** [Check declarations across 14 clients](docs/MCP-INVENTORY.md). Compare targets where possible and spot missing commands or malformed URLs. AfterRun never contacts third-party servers during inspection. Only its own registered MCP sessions count as live.
+
+| [Compare memory files](docs/images/digest-en.png) | [Compare MCP targets](docs/images/overlap-en.png) |
+| :---: | :---: |
+| [![Three lines repeated across sample memory and instruction files](docs/images/digest-en.png)](docs/images/digest-en.png) | [![Claude Code and Cursor declare the same service name with different targets](docs/images/overlap-en.png)](docs/images/overlap-en.png) |
+
+## Build on macOS
+
+**0.5.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. The [local build](docs/VERIFICATION.md) used Rust 1.95 on Apple Silicon.
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -22,60 +51,62 @@ cd AfterRun
 corepack enable
 pnpm install --frozen-lockfile
 pnpm package
+open target/packages
 ```
 
-Open the disk image in `target/packages`, drag **AfterRun** to Applications and launch it. The local packaging script builds for the host architecture and applies an ad-hoc signature. It does not produce Apple-notarized downloads. For development use `pnpm desktop`. Running the web server alone does not provide filesystem or process access.
+Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's architecture, uses an ad-hoc signature and has no Apple notarization. The CLI ships in a separate archive in the same folder. For development, run `pnpm desktop` from the repository.
 
-**Update the app and CLI together.** Version 0.4.0 uses the same local storage format as 0.3.0. Scan again to include new tools. Saving preferences, protecting a group or registering a custom folder upgrades 0.2.0 state to schema 3. Older binaries then refuse to open it. An upgrade from 0.1.0 clears that version’s preview, keeps preferences, trends, recovery records and tasks, and prevents the 0.1.0 binary from opening the upgraded profile. Tasks finished with 0.1.0 remain protected. Review, reopen and finish one again to enable cleanup.
+<details>
+<summary>Upgrading an existing installation</summary>
 
-1. **Scan** the supported directories, select a tool in the legend and inspect its folders. Gray locks mean the row has no selectable files.
-2. **Review** the eligible list and confirm the exact files. Items move to the system Trash. Storage is still in use until the items are removed from Trash. AfterRun never empties it.
-3. **Recover** individual files or whole batches from History before emptying Trash. Existing destinations are never replaced. Restore can fail if the original parent is missing, the item was changed or moved, or macOS denies access.
-4. **[Schedule](docs/SCHEDULING.md)** daily or weekly scans at your preferred local time. Preview the impact before saving. An optional per-user LaunchAgent runs the plan silently after you quit while signed in. Missed runs coalesce into a single check. Automatic moves require a second opt-in and skip scans with warnings.
+Update the app and CLI together and rescan. Version 0.5.1 shares the storage format used in 0.3.0 and 0.4.0. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
-## Connect a harness
+Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 
-Open **Task folders → Harnesses** to search the [33 built-in inventory presets](docs/HARNESSES.md), check their coverage and register additional read-only tool folders. The catalog lists selected data locations. A preset does not imply a full installation scan, automatic cost collection or permission to remove files.
+</details>
+
+## Choose what can move
+
+Click **Scan**, compare total and eligible space, then choose files. Use **View selected** to check picks across filters and undo a selection. **Review cleanup** shows the full list before confirmation. Before each move, AfterRun rechecks identity, ownership, age and activity.
+
+| [Cleanup rules](docs/RULES.md) | What can move |
+| --- | --- |
+| Manual or scheduled | Recognized old Codex desktop logs, Claude Code debug logs and recorded files from completed tasks explicitly marked disposable. |
+| Manual selection only | [Specific caches](docs/CACHES.md) for npm, Cargo, Go, pip, Xcode, Chromium and Playwright MCP. Removing them may require another download or build. |
+| Inventory only | Chats, worktrees, checkpoints, browser profiles, custom tool folders and unrecognized files. |
+
+**Try a week of [scheduled scans](docs/SCHEDULING.md).** Choose daily or weekly scans in Settings, select **Record** and preview the impact. Background checks after quitting and automatic moves require separate opt-ins. Retention defaults to 14 days. Scan warnings block automatic moves.
+
+**Trash still uses space.** AfterRun never empties it. Restore files or batches from **History** before emptying Trash. Changed files, missing folders, denied access or name conflicts may prevent recovery. Existing files are never overwritten.
+
+## Give the next run its own folder
+
+Extract the CLI archive and place `afterrun` on your PATH. From your project, launch an installed CLI such as Codex through the [wrapper](docs/AGENT-INTEGRATION.md).
 
 ```sh
-afterrun harnesses
-afterrun wrap my-task -- codex
+afterrun wrap "Review a change" -- codex
 afterrun task archives
 ```
 
-Use [wrap, MCP or a dedicated task folder](docs/AGENT-INTEGRATION.md). The wrapper keeps the original working directory and [archives metadata](docs/ARCHIVES.md) for eligible files written to `$AFTERRUN_TASK_DIR` when the foreground process exits. Cleanup requires both an explicit `--disposable` and a successful exit. Existing sessions stay outside the archive.
+Tell the agent *“Put rebuildable files in the directory named by AFTERRUN_TASK_DIR. Keep code, credentials and deliverables outside it.”* The working directory stays the same. When the foreground command exits, AfterRun [archives the task’s file list](docs/ARCHIVES.md) and leaves the files in place.
 
-## What can change
+The example protects files. Add `--disposable` before the task name only if all outputs can go. Cleanup still requires an uninterrupted success and the retention period. New or changed files stay protected. An empty `.afterrun-keep` protects its folder and descendants.
 
-| Source | Inventory | Eligible for Trash |
-| --- | --- | --- |
-| Codex | Worktrees, chats, extensions, local data, caches and diagnostic logs | Recognized dated desktop diagnostic logs |
-| Claude Code | Projects, transcripts, checkpoints, plugin data, caches and debug logs | UUID-named debug logs |
-| Other harnesses and custom folders | Known data and cache locations | None |
-| npm, Cargo, Go, pip, Xcode | Package and build caches | Manual review of eligible cache entries only |
-| Chromium, Playwright | Browser caches and Playwright downloads | Manual review of selected HTTP cache formats only |
-| AfterRun | Registered task folders | Eligible regular files in tasks marked disposable |
+## More ways to investigate
 
-**Scheduled moves cover only eligible logs and finished tasks.** [Developer and browser caches](docs/CACHES.md) always require manual selection. Keep them if you plan to work offline. Browser installations, cookies and login state stay out of the cleanup list.
+- **A slow Mac** · Inspect process trees, resident memory, CPU, swap and memory pressure. Exit requests need confirmation and are limited to recognized helpers.
+- **Large downloads** · Find [large files and exact duplicates](docs/ANALYZER.md). Comparing file contents requires permission. Results are read-only.
+- **Docker and models** · Inspect [image references, build cache and shared model weights](docs/RESOURCES.md). Manual actions have separate checks. [Eligible standalone LM Studio GGUF files](docs/MODEL-TRASH.md) move to Trash. **[Deleting an eligible dangling Docker image](docs/DOCKER-RECOVERY.md) is permanent** and requires two confirmations.
+- **Model spending** · [Track usage](docs/COSTS.md) for AfterRun requests with your own prices, or import a daily JSON report from one tool. Missing prices stay visible.
+- **A second opinion** · [AI insights](docs/AI-ADVICE.md) lets you preview a summary and choose Ollama, DeepSeek, OpenAI or a compatible service. Sending requires confirmation. The model cannot move files or change settings.
 
-The default minimum age is 14 days. A task's completion and its files must both meet the limit. The engine rechecks the category, ownership, identity, age, file type and activity before moving anything. Files restored through AfterRun are excluded from future automatic moves by volume and inode. Manual selection remains possible. See the [rule catalog and its limitations](docs/RULES.md).
+<details>
+<summary>Local data, privacy and uninstalling</summary>
 
-## Beyond cleanup
+Settings, inventory, 90 days of trends, the last 90 schedule attempts, task files, manifests, costs and recovery records live in `~/Library/Application Support/AfterRun`. Databases are unencrypted. Keep paths, task names and CLI output private. Model keys and answers stay out of the database.
 
-- **[Coding context](docs/CODING-INSIGHTS.md)** counts memory files, instructions and skills. Choose **Extract & compare** to review headings, excerpts and repeated lines in up to 32 selected files. The first 16 KiB of each stays local. Masking may miss private details. Review six kinds of MCP issues, matching names and comparable targets across 14 clients. Only AfterRun sessions can register a live connection count.
-- **Trends** retain the last warning-free scan of each local day for up to 90 days. Compare tools and free disk space, inspect individual dates and identify folders that shrank and grew again. The [local forecast](docs/FORECAST.md) needs at least five complete observation dates. Unstable trends suppress predictions.
-- **Processes** groups recognizable local processes by ancestry. Inspect resident memory, average CPU, age, system pressure and swap. An exit request is available only for a small set of verifiable helpers after confirmation. The app never purges RAM or automatically kills processes.
-- **[Large & duplicate files](docs/ANALYZER.md)** ranks files in Downloads, Movies or AfterRun scratch. Only a confirmed comparison reads file contents, using hashes and a byte comparison. Results are read-only.
-- **[Docker & models](docs/RESOURCES.md)** identifies unreferenced images, estimates idle build cache and shows shared model weights for Ollama, LM Studio and Hugging Face. Separate manual actions support [permanent removal of verified old dangling Docker images](docs/DOCKER-RECOVERY.md) and [recoverable moves of eligible standalone LM Studio GGUF files](docs/MODEL-TRASH.md). Neither runs on a schedule.
-- **[AI insights](docs/AI-ADVICE.md)** can use an installed local model, OpenAI, DeepSeek or a compatible service. Review the message and destination before each request. The model can rank tools for review, discuss growth or suggest a schedule. It cannot trigger actions.
-- **Tasks** create a private directory for each job. Only the files recorded at finish can qualify. New or changed items stay protected. A `.git`, `.hg`, `.svn` or `.afterrun-keep` marker protects the whole subtree. Keep source, credentials and deliverables outside scratch. Connect the [CLI, MCP server or coding-agent skill](docs/AGENT-INTEGRATION.md) to register disposable downloads and build products.
-- **[Model costs](docs/COSTS.md)** groups AfterRun requests by provider and model, uses your prices and keeps currencies separate. Single-harness daily JSON reports are imported separately. Missing prices remain explicit.
-- **Controls** include per-tool storage thresholds, low-space alerts, optional notifications, English and Simplified Chinese, automatic or fixed appearance, and a menu bar shortcut. Press ⌘1–9 to switch pages, ⌘0 for model costs and ⌘R to scan on Storage or Trends.
+Disable background scheduling and launch at login before uninstalling. Restore wanted files and copy out task data. Removing the app leaves its data directory intact. Deleting that directory removes scratch files and recovery mappings.
 
-## Local data
+</details>
 
-AfterRun has no account, telemetry or model dependency. Standard scans use filesystem metadata. Only optional AI requests share a summary with the service you choose. Model keys and answers are never written to the AfterRun database. The private directory `~/Library/Application Support/AfterRun` stores the latest inventory, local settings, up to 90 days of aggregates, the last 90 schedule attempts, the task registry and manifests, cost records, scratch files and recovery journal. Local databases are not encrypted by the app. Paths and task names may be sensitive. Do not upload these databases or unredacted CLI output.
-
-Before uninstalling, disable background scheduling and launch at login, recover any wanted items and export needed scratch files. Removing the data directory loses recovery mappings and scratch data. The stored app data is intentionally left in place when the app is removed.
-
-See [security and recovery](SECURITY.md), [contributing](CONTRIBUTING.md) and [manual verification](docs/VERIFICATION.md). Source code and artwork are under the [Apache License 2.0](LICENSE).
+[Architecture](docs/ARCHITECTURE.md) · [Security and recovery](SECURITY.md) · [Manual verification](docs/VERIFICATION.md) · [Contribute a tool preset](CONTRIBUTING.md) · [License](LICENSE)

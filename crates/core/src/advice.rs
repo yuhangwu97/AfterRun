@@ -13,15 +13,22 @@ pub struct Preview {
     pub endpoint: String,
     pub model: String,
     #[serde(skip)]
+    source_scan: Option<String>,
+    #[serde(skip)]
     ranking: Option<Ranking>,
 }
 
-struct Ranking {
+enum Ranking {
+    Cleanup(ToolRanking),
+    Checkup(Checkup),
+}
+
+struct ToolRanking {
     zh: bool,
     candidates: BTreeMap<&'static str, u64>,
 }
 
-impl Ranking {
+impl ToolRanking {
     // Only use the order of known tool names from the reply. Sizes, policy
     // and next steps always come from the reviewed local inventory.
     fn render(&self, reply: &str) -> Result<String> {
@@ -85,7 +92,214 @@ impl Ranking {
     }
 }
 
+// Each finding has a hardcoded code and guidance. The model only orders
+// observed categories. Its prose, counts, actions and URLs never reach the UI.
+struct Finding {
+    code: &'static str,
+    count: usize,
+    title: &'static str,
+    guidance: &'static str,
+}
+
+struct Checkup {
+    zh: bool,
+    findings: Vec<Finding>,
+}
+
+impl Checkup {
+    fn render(&self, reply: &str) -> Result<String> {
+        let mut ordered: Vec<&Finding> = Vec::new();
+        for token in reply.split(['\n', ',', '，', '[', ']']) {
+            let token = match token.split_once([':', '：', '|']) {
+                Some((key, n)) if n.trim().parse::<usize>().is_ok() => key,
+                _ => token,
+            };
+            let code = token
+                .trim()
+                .trim_start_matches(|c: char| {
+                    c.is_ascii_digit() || c.is_whitespace() || ".-、)•*".contains(c)
+                })
+                .trim_matches(['`', '*', ' ', '"']);
+            let Some(item) = self
+                .findings
+                .iter()
+                .find(|item| item.count > 0 && item.code.eq_ignore_ascii_case(code))
+            else {
+                continue;
+            };
+            if !ordered.iter().any(|previous| previous.code == item.code) {
+                ordered.push(item);
+            }
+            if ordered.len() == 3 {
+                break;
+            }
+        }
+        ensure!(!ordered.is_empty(), "模型未返回有效的体检项目，请在助手体检中核对 · No matching categories. Review Agent checkup locally.");
+        let mut lines = vec![if self.zh {
+            "模型建议的核对顺序 · 数量和建议来自本机助手体检"
+        } else {
+            "Model review order · Counts and guidance from Agent checkup"
+        }
+        .to_string()];
+        if self
+            .findings
+            .iter()
+            .any(|f| f.code == "partial" && f.count > 0)
+        {
+            lines.push(
+                if self.zh {
+                    "此次体检不完整，以下建议只覆盖已读取的项目。"
+                } else {
+                    "This checkup was partial. Suggestions cover observed items only."
+                }
+                .to_string(),
+            );
+        }
+        for (i, item) in ordered.into_iter().enumerate() {
+            lines.push(format!(
+                "{}. {} · {}\n{}",
+                i + 1,
+                item.title,
+                item.count,
+                item.guidance
+            ));
+        }
+        Ok(lines.join("\n\n"))
+    }
+}
+
+// Count affected declarations rather than groups. An unclassified target
+// cannot match another unclassified target.
+fn repeated<K: Ord>(keys: impl Iterator<Item = K>) -> usize {
+    let mut counts = BTreeMap::<K, usize>::new();
+    for key in keys {
+        *counts.entry(key).or_default() += 1;
+    }
+    counts.into_values().filter(|&n| n > 1).sum()
+}
+
+pub(crate) fn checkup(
+    docs: &crate::memories::Report,
+    mcp: &crate::connections::Report,
+    cfg: &Settings,
+) -> Result<Preview> {
+    let zh = cfg.language == "zh";
+    let count = |kind: &str| docs.items.iter().filter(|item| item.kind == kind).count();
+    let cutoff = chrono::Utc::now().timestamp() - 90 * 86_400;
+    let old = docs
+        .items
+        .iter()
+        .filter(|item| item.modified > 0 && item.modified < cutoff)
+        .count();
+    let rows = &mcp.servers;
+    let review = rows.iter().filter(|s| !s.issues.is_empty()).count();
+    let flagged = |issue: &str| {
+        rows.iter()
+            .filter(|s| s.issues.iter().any(|i| i == issue))
+            .count()
+    };
+    let partial = docs.skipped > 0 || mcp.skipped > 0 || docs.truncated || mcp.truncated;
+    let finding = |code, count, title_zh, title_en, note_zh, note_en| Finding {
+        code,
+        count,
+        title: if zh { title_zh } else { title_en },
+        guidance: if zh { note_zh } else { note_en },
+    };
+    let findings = vec![
+        finding("plain_http", flagged("plain_http"), "非回环明文 HTTP", "Non-loopback HTTP",
+            "在 MCP 配置中核对服务来源和 HTTPS 支持，确认前避免发送敏感信息。",
+            "Check the provider and HTTPS support in MCP configs before sending sensitive data."),
+        finding("conflict", flagged("conflict"), "配置相互矛盾", "Conflicting settings",
+            "在原工具中核对启停选项、传输方式和生效范围。",
+            "Check enablement, transport and effective scope in the original client."),
+        finding("invalid_url", flagged("invalid_url"), "地址格式异常", "Invalid addresses",
+            "请在原工具中核对协议、主机和端口。收工未访问这些地址。",
+            "Check the scheme, host and port in the client. AfterRun has not visited the addresses."),
+        finding("invalid_format", flagged("invalid_format"), "字段格式需复核", "Field format",
+            "对照来源工具当前版本，核对必填字段和类型。",
+            "Check required fields and types for your version of the client."),
+        finding("missing_command", flagged("missing_command"), "缺少启动命令", "Missing commands",
+            "核对本地服务的启动项。仅有参数无法启动服务。",
+            "Check the local launch settings. Arguments alone cannot start a service."),
+        finding("missing_url", flagged("missing_url"), "缺少服务地址", "Missing addresses",
+            "在来源工具中核对远程地址字段及传输方式。",
+            "Check the remote address field and transport in the original client."),
+        finding("same_name", repeated(rows.iter().map(|s| &s.name)), "同名声明", "Shared names",
+            "在 MCP 配置的重复线索中核对目标和作用域。同名服务可以指向不同目标。",
+            "Check targets and scopes under MCP overlap. Names can refer to different targets."),
+        finding("same_target", repeated(rows.iter().filter_map(|s| s.target)), "相同目标声明", "Shared targets",
+            "核对关联声明的账号与项目权限。多个客户端共用一个目标可能符合预期。",
+            "Review accounts and project permissions. Sharing a target can be intentional."),
+        finding("disabled", rows.iter().filter(|s| s.disabled).count(), "明确停用的声明", "Disabled declarations",
+            "若缺少预期服务，请核对原工具的启停状态。其他已停用项可保持原样。",
+            "If a service is missing, check its status in the original client. Other disabled entries can stay as they are."),
+        finding("unchanged_90d", old, "超过 90 天未改动的文档", "Documents unchanged for over 90 days",
+            "按修改时间筛选记忆、长期指令和技能。先核对是否仍适用，时间长短无法判断有效性。",
+            "Review older memories, instructions and skills for relevance. Age alone does not indicate expiry."),
+        finding("partial", usize::from(partial), "体检数据不完整", "Partial inventory",
+            "部分内容被跳过或达到读取上限。请回到助手体检核对范围，未列出不代表不存在。",
+            "Some items were skipped or a limit was reached. Check coverage before relying on missing entries."),
+    ];
+    // Only constants and integer counts can enter the message. Labels and
+    // private per-report aliases are used for local counting only.
+    let mut message = if zh {
+        "以下是本机已经确认存在的体检线索及数量。请先看传输安全，再考虑配置问题。类别可能重叠，停用、重复和长期未改动可能符合预期。partial 表示体检不完整。"
+    } else {
+        "Prioritize these local findings by transport safety, then configuration impact. Counts may overlap. Sharing, disabling and old documents can be intentional. partial indicates incomplete coverage."
+    }.to_owned();
+    message.push_str(&format!(
+        "\nmemories={} instructions={} skills={} mcp_files={} declarations={} with_issues={}",
+        count("memory"),
+        count("instructions"),
+        count("skill"),
+        mcp.files,
+        rows.len(),
+        review
+    ));
+    let mut choices = Vec::new();
+    for item in findings.iter().filter(|item| item.count > 0) {
+        message.push_str(&format!("\n{}: {}", item.code, item.count));
+        choices.push(item.code);
+    }
+    match choices.len() {
+        0 => bail!("暂无需要排序的体检线索，无需发送请求 · No checkup findings to prioritize. Nothing sent."),
+        1 => bail!("只有一类线索，请直接在助手体检中查看，未发送请求 · Only one category. Review it in Agent checkup. Nothing sent."),
+        _ => {}
+    }
+    let limit = choices.len().min(3);
+    let codes = choices.join(", ");
+    if zh {
+        message.push_str(&format!("\n请按优先级从高到低直接输出 {limit} 个英文代码，每行一个，不要数字和说明。仅从这些代码里选 {codes}"));
+    } else {
+        message.push_str(&format!("\nReturn {limit} codes in priority order, one per line, without numbers or explanations. Choose only from {codes}"));
+    }
+    let mut digest = Sha256::new();
+    digest.update(b"AfterRun:checkup:v1");
+    digest.update(message.as_bytes());
+    // Bind confirmation to the local inventories as well as the counts.
+    // Only the opaque confirmation stamp leaves the backend, never this input.
+    digest.update(docs.skipped.to_le_bytes());
+    digest.update([u8::from(docs.truncated)]);
+    for doc in &docs.items {
+        digest.update(doc.id.as_bytes());
+    }
+    digest.update(serde_json::to_vec(mcp)?);
+    digest.update(serde_json::to_vec(&mcp.revisions)?);
+    Ok(Preview {
+        stamp: format!("{:x}", digest.finalize()),
+        message,
+        source_scan: None,
+        model: String::new(),
+        endpoint: String::new(),
+        ranking: Some(Ranking::Checkup(Checkup { zh, findings })),
+    })
+}
+
 impl Preview {
+    pub fn source_scan(&self) -> Option<&str> {
+        self.source_scan.as_deref()
+    }
+
     fn bound_stamp(&self, endpoint: &str, model: &str, time: i64) -> String {
         let mut digest = Sha256::new();
         digest.update(time.to_le_bytes());
@@ -190,7 +404,7 @@ pub(crate) fn preview(
         for (tool, bytes) in &candidates {
             text.push_str(&format!("\n{tool} | {bytes}"));
         }
-        ranking = Some(Ranking { zh, candidates });
+        ranking = Some(Ranking::Cleanup(ToolRanking { zh, candidates }));
     } else if focus == "schedule" {
         let eligible = totals
             .values()
@@ -254,6 +468,7 @@ pub(crate) fn preview(
     Ok(Preview {
         stamp: format!("{:x}", digest.finalize()),
         message: text,
+        source_scan: Some(scan.id.clone()),
         model: String::new(),
         endpoint: String::new(),
         ranking,
@@ -299,7 +514,7 @@ fn valid_endpoint(base: &str) -> bool {
 }
 
 /// Call after releasing the engine lock. The caller must rebuild the preview
-/// using the current scan; no data from the webview enters the user message.
+/// using the current local report. No webview data enters the user message.
 pub fn analyze(request: Request, current: Preview) -> Result<String> {
     let time = request
         .stamp
@@ -351,6 +566,9 @@ pub fn analyze(request: Request, current: Preview) -> Result<String> {
         "max_tokens"
     };
     payload[limit_key] = 1024.into();
+    if local && matches!(current.ranking, Some(Ranking::Checkup(_))) {
+        payload["temperature"] = 0.into();
+    }
     // Keep the short answer budget available for visible recommendations.
     if base == "https://api.deepseek.com/v1" {
         payload["thinking"] = serde_json::json!({"type":"disabled"});
@@ -458,8 +676,10 @@ fn finish(
         key.is_empty() || !reply.contains(key),
         "Unexpected response"
     );
-    if let Some(ranking) = ranking {
-        return ranking.render(reply);
+    match ranking {
+        Some(Ranking::Cleanup(tools)) => return tools.render(reply),
+        Some(Ranking::Checkup(checkup)) => return checkup.render(reply),
+        None => {}
     }
     // Small instruction models sometimes loop over a numbered list. Do not
     // present a repeated line as a usable plan or a trend explanation.

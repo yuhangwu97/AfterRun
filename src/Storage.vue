@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue'
-import { ChevronRight, FolderOpen, LockKeyhole, Trash2, CircleAlert, ShieldCheck, Settings2, Sparkles, ArrowRight, ScanLine, ShieldPlus } from 'lucide-vue-next'
+import { computed, ref, shallowRef, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ChevronRight, FolderOpen, LockKeyhole, Trash2, CircleAlert, ShieldCheck, Settings2, Sparkles, ArrowRight, ScanLine, ShieldPlus, HardDrive, Layers, ListChecks, ArrowLeft, Check, X } from 'lucide-vue-next'
 import { api, type Candidate, type Group } from './api'
-import { accept, announce, ask, pending, reveal, run, scan, snapshot, reviewTarget, rescan } from './store'
+import { accept, announce, ask, pending, reveal, run, scan, snapshot, reviewTarget, rescan, refreshAfterReceipt } from './store'
 import { bytes, categoryName, color, shortPath, stamp, t, toolName } from './display'
 import Welcome from './Welcome.vue'
 
@@ -30,6 +30,15 @@ const eligibleOnly = ref(false)
 const expanded = ref('')
 const limit = ref(50)
 const chosen = shallowRef(new Set<string>())
+const drawer = shallowRef<Candidate[]>([])
+const selectionOpen = computed(() => drawer.value.length > 0)
+const page = ref(0)
+const perPage = 50
+const list = ref<HTMLElement>()
+const back = ref<HTMLButtonElement>()
+const viewPicks = ref<HTMLButtonElement>()
+const folders = ref<HTMLElement>()
+const groupById = computed(() => new Map((scan.value?.groups ?? []).map(g => [g.id, g])))
 const settings = computed(() => snapshot.value!.settings)
 const kept = computed(() => new Set(settings.value.protected_groups))
 const groups = computed(() => (scan.value?.groups ?? []).filter(g => {
@@ -44,6 +53,9 @@ const tools = computed(() => {
   return Array.from(map, ([name,size]) => ({ name, size })).sort((a,b) => b.size - a.size)
 })
 const total = computed(() => tools.value.reduce((sum,v) => sum + v.size, 0))
+const largest = computed(() => tools.value.length <= 5 ? tools.value : tools.value.slice(0,4))
+const laneLabel = computed(() => lanes.value.find(([key]) => key === lane.value)?.[1])
+const activeTools = computed(() => tools.value.filter(item => item.size))
 const over = computed(() => settings.value.tool_budget_gb && tools.value.filter(v => v.size >= settings.value.tool_budget_gb * 1e9).map(v => toolName(v.name)).join(', '))
 const low = computed(() => settings.value.low_space_gb > 0 && !!scan.value?.total && scan.value.free < settings.value.low_space_gb * 1e9)
 const index = computed(() => {
@@ -59,7 +71,7 @@ const visible = computed(() => groups.value
   .filter(g => !filter.value || g.tool === filter.value)
   .filter(g => !reviewLogs.value || g.kind === 'log')
   .map(g => {
-    const groupMatch = !search.value || [g.tool, categoryName(g.category), shortPath(g.path)].join(' ').toLocaleLowerCase().includes(search.value)
+    const groupMatch = !search.value || [g.tool, toolName(g.tool), categoryName(g.category), shortPath(g.path)].join(' ').toLocaleLowerCase().includes(search.value)
     const all = index.value.get(g.id) ?? []
     const files = groupMatch ? all : all.filter(f => shortPath(f.path).toLocaleLowerCase().includes(search.value))
     return { ...g, groupMatch, filesToMove: files, available: sum(files), count: files.reduce((n,f) => n + Number(chosen.value.has(f.id)), 0) }
@@ -72,6 +84,34 @@ const selectedHere = computed(() => selectable.value.filter(f => chosen.value.ha
 const hidden = computed(() => selected.value.length - selectedHere.value)
 const logs = computed(() => groups.value.filter(g => g.kind === 'log').flatMap(g => index.value.get(g.id) ?? []))
 const sum = (list: Candidate[]) => list.reduce((n,f) => n + f.bytes, 0)
+function pickTool(tool: string) {
+  reviewLogs.value = false
+  filter.value = filter.value === tool ? '' : tool
+  expanded.value = ''
+}
+function source(file: Candidate) {
+  const group = groupById.value.get(file.group_id)
+  return group ? toolName(group.tool) + ' · ' + categoryName(group.category) : ''
+}
+// Freeze the explicitly selected rows while editing. Removing a check must
+// never move another path under the pointer or add previously unchecked files.
+async function openSelection() {
+  if (!selected.value.length || pending.value) return
+  page.value = 0
+  drawer.value = selected.value
+  await nextTick()
+  back.value?.focus()
+}
+async function closeSelection() {
+  drawer.value = []
+  await nextTick()
+  const target = viewPicks.value ?? folders.value
+  target?.focus({preventScroll:true})
+}
+function changePage(offset:number) {
+  page.value += offset
+  if (list.value) list.value.scrollTop = 0
+}
 function toggle(files: Candidate[], checked: boolean) {
   const next = new Set(chosen.value)
   for (const file of files) {
@@ -97,6 +137,7 @@ function review() {
   eligibleOnly.value = true
   expanded.value = visible.value[0]?.id ?? ''
   limit.value = 50
+  void nextTick(() => folders.value?.scrollIntoView({block:'start'}))
 }
 watch(lane, resetView)
 watch([filter, query, eligibleOnly], () => { limit.value = 50 }, {flush: 'sync'})
@@ -105,6 +146,7 @@ watch(() => scan.value?.id, (next, old) => {
     announce(t('扫描结果已更新，请重新勾选文件。','Scan changed. Select files again.'))
   now.value = Date.now()
   chosen.value = new Set()
+  drawer.value = []
   resetView()
 })
 async function protect(group: Group) {
@@ -130,7 +172,7 @@ async function cleanup() {
   if (expired.value) return
   if (!id || !files.length || !await ask({
     title: t('移入废纸篓？', 'Move to Trash?'),
-    description: summary + '\n' + (hidden.value ? t('包含当前筛选外的 ' + hidden.value + ' 项，请核对全部路径。\n', hidden.value + ' selections are outside this view. Review all paths.\n') : '') + t(
+    description: summary + '\n' + (hidden.value ? t('包含目录筛选外的 ' + hidden.value + ' 项，请核对全部路径。\n', hidden.value + ' selections are outside the folder filters. Review all paths.\n') : '') + t(
       '共 ' + files.length + ' 个文件，' + bytes(sum(files)) + '。移动后原路径不可用。废纸篓中的文件仍占用磁盘空间，清空后无法恢复。',
       files.length + ' file(s), ' + bytes(sum(files)) + '. Original paths will stop working. Files still use disk space in the Trash. Emptying it prevents recovery.'
     ) + (caches ? t('\n包含手动缓存。请先退出浏览器并结束构建。下次使用可能重新下载或编译。','\nIncludes caches. Quit browsers and stop builds first. Future runs may need to download or compile again.') : ''),
@@ -138,40 +180,61 @@ async function cleanup() {
   })) return
   if (await run('clean', async () => {
     const receipt = await api.clean(id, files.map(f => f.id))
-    accept(await api.state())
+    chosen.value = new Set()
+    drawer.value = []
+    await refreshAfterReceipt(receipt)
     announce(t('已移动 ' + receipt.moved + ' 个文件，' + receipt.errors.length + ' 条提示', 'Moved ' + receipt.moved + ' file(s) · ' + receipt.errors.length + ' notices'))
   })) emit('history')
 }
 </script>
 
 <template>
-  <Welcome v-if="!scan"/>
+  <Welcome v-if="!scan" @settings="emit('settings')"/>
   <template v-else>
-    <div class="scroll">
+    <div class="scroll storage" v-show="!selectionOpen">
       <div class="lanes inline">
-        <div class="segments">
+        <div class="segments" role="group" :aria-label="t('查看类别','Storage category')">
           <button v-for="[key,label] in lanes" :key="key" :aria-pressed="lane === key" @click="lane = key">{{ label }}</button>
         </div>
         <button class="link end" @click="emit('advice')"><Sparkles/>{{ t('智能分析','AI insights') }}</button>
       </div>
+      <section class="breakdown">
+        <div class="metrics">
+          <div>
+            <small><Layers/>{{ lane === 'all' ? t('工具总占用','All tracked tools') : laneLabel + t('占用',' · used') }}</small>
+            <strong>{{ bytes(total) }}</strong>
+          </div>
+          <div class="candidate">
+            <small><ListChecks/>{{ t('其中可整理','Eligible in category') }}</small>
+            <strong>{{ bytes(sum(candidates)) }}</strong>
+          </div>
+          <div class="free">
+            <small><HardDrive/>{{ t('整盘可用空间','Free on disk') }}</small>
+            <strong :class="{ warning: low }">{{ scan.total ? bytes(scan.free) : '—' }}</strong>
+          </div>
+        </div>
+        <div v-if="activeTools.length" class="distribution" role="group" :aria-label="t('按占用筛选工具','Filter by tool usage')">
+          <button v-for="v in activeTools" :key="v.name" :aria-pressed="filter === v.name"
+            :title="toolName(v.name) + ' · ' + bytes(v.size) + ' · ' + Math.round(100 * v.size / total) + '%'"
+            :aria-label="toolName(v.name) + ' · ' + bytes(v.size)"
+            :style="{ backgroundColor: color(v.name), flexGrow: v.size, opacity: !filter || filter === v.name ? 1 : .3 }"
+            @click="pickTool(v.name)"/>
+        </div>
+        <div v-if="tools.length" class="legend">
+          <button v-for="v in largest" :key="v.name" class="link" :aria-pressed="filter === v.name" @click="pickTool(v.name)">
+            <i class="dot" :style="{background: color(v.name)}"/>{{ toolName(v.name) }}<small>{{ bytes(v.size) }}</small>
+          </button>
+          <select v-if="tools.length > largest.length" :value="filter" :aria-label="t('全部工具','All tools')"
+            @change="pickTool(($event.target as HTMLSelectElement).value)">
+            <option value="">{{ t('全部工具','All tools') }} ({{ tools.length }})</option>
+            <option v-for="v in tools" :key="v.name" :value="v.name">{{ toolName(v.name) }} · {{ bytes(v.size) }}</option>
+          </select>
+        </div>
+      </section>
       <p v-if="laneNote" class="note">{{ laneNote }}</p>
-      <div class="metrics">
-        <div><small>{{ t('工具占用', 'Tracked storage') }}</small><strong>{{ bytes(total) }}</strong></div>
-        <div class="candidate"><small>{{ t('可整理', 'Eligible') }}</small><strong>{{ bytes(sum(candidates)) }}</strong></div>
-        <div><small>{{ t('磁盘可用', 'Free on disk') }}</small><strong :class="{ warning: low }">{{ scan.total ? bytes(scan.free) : '—' }}</strong></div>
-      </div>
-      <div class="distribution" aria-hidden="true">
-        <span v-for="v in tools.filter(item => item.size)" :key="v.name" :style="{ background: color(v.name), flexGrow: v.size, opacity: !filter || filter === v.name ? 1 : .32 }"/>
-      </div>
       <p v-if="scan.manual_truncated && ['all','dev','browser'].includes(lane)" class="caption">
         {{ t('本批只展示部分可整理缓存，容量按当前批次计算。整理后重新扫描可查看下一批。','Only part of the eligible cache is shown. Eligible size covers this batch. Rescan after cleanup for more.') }}
       </p>
-      <div v-if="tools.length" class="legend">
-        <button v-for="v in tools" :key="v.name" class="link" :aria-pressed="filter === v.name" @click="reviewLogs = false; filter = filter === v.name ? '' : v.name">
-          <i class="dot" :style="{background: color(v.name)}"/>{{ toolName(v.name) }}<small>{{ bytes(v.size) }}</small>
-        </button>
-        <button v-if="filter" class="link reset" @click="resetView">{{ t('显示全部', 'Show all') }}</button>
-      </div>
       <div v-if="low || over" class="alerts warning">
         <div v-if="low">{{ t('磁盘可用空间低于 ', 'Free disk space is below ') }}{{ settings.low_space_gb }} GB</div>
         <div v-if="over">{{ t('达到单工具提醒阈值', 'Tool budget reached') }} ({{ settings.tool_budget_gb }} GB) · {{ over }}</div>
@@ -200,14 +263,19 @@ async function cleanup() {
         <button v-if="candidates.length" @click="review">{{ t('查看清单','Review') }}<ArrowRight/></button>
         <button v-else @click="low ? emit('analyzer') : emit('settings')">{{ low ? t('查大文件','Find large files') : t('定期扫描','Schedule') }}<ArrowRight/></button>
       </div>
-      <div class="section-title controls">
+      <div class="section-title controls" ref="folders" tabindex="-1">
         <div class="segments">
           <button :aria-pressed="!eligibleOnly" @click="eligibleOnly = false; reviewLogs = false">{{ t('全部目录', 'All folders') }}</button>
           <button :aria-pressed="eligibleOnly" @click="eligibleOnly = true; reviewLogs = false">{{ t('可整理文件', 'Eligible files') }}</button>
         </div>
-        <button v-if="reviewLogs" class="link" @click="reviewLogs = false">{{ t('仅旧日志 ×','Logs only ×') }}</button>
-        <input type="search" v-model="query" autocomplete="off" spellcheck="false" :placeholder="t('搜索工具、目录或候选文件','Find tool, folder or candidate')" :aria-label="t('搜索清单','Search list')"/>
+        <input type="search" v-model="query" autocomplete="off" spellcheck="false" :placeholder="t('搜索工具、目录或文件','Find a tool, folder or file')" :aria-label="t('搜索清单','Search list')"/>
         <button class="link" @click="emit('settings')"><Settings2/>{{ t('保留至少 ' + settings.retention_days + ' 天', 'Keep for ' + settings.retention_days + '+ days') }}</button>
+      </div>
+      <div v-if="filter || reviewLogs || search" class="inline applied">
+        <button v-if="filter" class="link" @click="filter = ''">{{ toolName(filter) }}<X/></button>
+        <button v-if="reviewLogs" class="link" @click="reviewLogs = false">{{ t('仅旧日志','Logs only') }}<X/></button>
+        <small>{{ visible.length }} {{ t('个目录','folders') }} · {{ t('可整理','Eligible') }} {{ bytes(sum(selectable)) }}</small>
+        <button class="link end" @click="resetView">{{ t('重置筛选','Reset filters') }}</button>
       </div>
       <div v-if="visible.length" class="panel">
         <div class="list-head inline">
@@ -225,7 +293,7 @@ async function cleanup() {
             <span v-else class="locked" :title="group.kind === 'readonly' ? t('仅统计，禁止整理','Read-only') : t('暂无匹配的文件','No eligible files')"><LockKeyhole :size="14"/></span>
             <button class="group-name grow" :aria-expanded="expanded === group.id" @click="expand(group.id)">
               <ChevronRight :class="{ open: expanded === group.id }"/>
-              <span class="grow"><strong class="truncate">{{ group.tool }} · {{ categoryName(group.category) }}</strong>
+              <span class="grow"><strong class="truncate">{{ toolName(group.tool) }} · {{ categoryName(group.category) }}</strong>
                 <span class="path truncate" :title="shortPath(group.path)">{{ shortPath(group.path) }}</span>
               </span>
             </button>
@@ -264,13 +332,45 @@ async function cleanup() {
         <p v-else>{{ t('未满足规则的文件会保留在原处。', 'Files outside the current rules stay where they are.') }}</p>
       </div>
     </div>
-    <footer class="action-bar">
-      <div>
-        <strong>{{ t('已选 ' + selected.length + ' 个文件','Selected ' + selected.length + ' file(s)') }} · {{ bytes(sum(selected)) }}</strong>
-        <small v-if="hidden" class="warning">{{ t('含其他筛选下的 ' + hidden + ' 项。请在下一步核对完整清单。',hidden + ' outside this view. Review the full list before moving.') }}</small>
-        <small v-else>{{ t('移动后仍占磁盘空间，清空废纸篓后才会释放。', 'Files still take up space until the Trash is emptied.') }}</small>
+    <section v-if="selectionOpen" class="picks" @keydown.esc.stop="closeSelection">
+      <div class="inline picks-top">
+        <button ref="back" @click="closeSelection"><ArrowLeft/>{{ t('返回清单','Back to folders') }}</button>
+        <h2>{{ t('全部已选文件','All selected files') }}</h2>
+        <span class="tag end">{{ t('仍选中','Selected') }} {{ selected.length }} / {{ drawer.length }}</span>
       </div>
-      <button v-if="selected.length" class="link end" :disabled="!!pending" @click="chosen = new Set()">{{ t('清空选择','Clear') }}</button>
+      <p>{{ t('包含所有类别。取消勾选即可保留文件，再次勾选可撤销。下一步只会核对仍勾选的文件。',
+        'Across all categories. Uncheck to keep a file, or check it again to undo. Only checked files go to confirmation.') }}</p>
+      <div v-if="expired" class="inline warning">
+        <CircleAlert :size="16"/>{{ t('清单已过期，重新扫描后请再次勾选。','List expired. Rescan and select files again.') }}
+        <button class="end" :disabled="!!pending" @click="rescan">{{ t('重新扫描','Rescan') }}</button>
+      </div>
+      <div v-if="drawer.length > perPage" class="inline pages">
+        <small>{{ page*perPage+1 }}–{{ Math.min(drawer.length,(page+1)*perPage) }} / {{ drawer.length }}</small>
+        <button class="end" :disabled="!page" @click="changePage(-1)">{{ t('上一页','Previous') }}</button>
+        <button :disabled="(page+1)*perPage >= drawer.length" @click="changePage(1)">{{ t('下一页','Next') }}</button>
+      </div>
+      <div class="panel pick-files" ref="list">
+        <label v-for="file in drawer.slice(page*perPage,(page+1)*perPage)" :key="file.id" class="row">
+          <input type="checkbox" :disabled="!!pending" :checked="chosen.has(file.id)" @change="toggle([file], !chosen.has(file.id))"/>
+          <span class="item-text"><strong>{{ source(file) }}</strong><small class="path">{{ shortPath(file.path) }}</small></span>
+          <small class="nowrap">{{ stamp(file.modified) }}</small>
+          <span class="size" v-if="chosen.has(file.id)">{{ bytes(file.bytes) }}</span>
+          <small class="size good" v-else><Check :size="14"/> {{ t('保留','Keep') }}</small>
+        </label>
+      </div>
+    </section>
+    <footer class="action-bar">
+      <div class="grow" aria-live="polite">
+        <strong v-if="selected.length">{{ t('已选 ' + selected.length + ' 个文件',selected.length + ' selected') }} · {{ bytes(sum(selected)) }}</strong>
+        <strong v-else>{{ t('未选择文件', 'No files selected') }}</strong>
+        <small v-if="hidden && !selectionOpen" class="warning">{{ t('另有 ' + hidden + ' 个已选文件在当前筛选外。',hidden + ' selected outside this view.') }}</small>
+        <small v-else-if="selected.length">{{ t('清空废纸篓后才会释放空间。', 'Files in Trash still use disk space.') }}</small>
+        <small v-else-if="!selectionOpen">{{ t('展开目录查看文件，带锁的目录仅统计占用。','Expand a folder to review files. Locked rows are read-only.') }}</small>
+      </div>
+      <button v-if="selected.length && !selectionOpen" ref="viewPicks" :disabled="!!pending" @click="openSelection">
+        <ListChecks/>{{ t('查看已选','View selected') }}
+      </button>
+      <button v-if="selected.length" class="link" :disabled="!!pending" @click="chosen = new Set()">{{ t('清空选择','Clear') }}</button>
       <button class="primary large" :disabled="!selected.length || !!pending || expired" @click="cleanup">
         <Trash2/>{{ pending === 'clean' ? t('正在整理…','Moving…') : t('核对并整理', 'Review cleanup') }}
       </button>
@@ -279,22 +379,41 @@ async function cleanup() {
 </template>
 
 <style scoped>
-.lanes { flex-wrap: wrap; margin-bottom: 18px }
+.storage { padding-top: 16px }
+.lanes { flex-wrap: wrap; margin-bottom: 12px }
+.breakdown { background:linear-gradient(115deg,color-mix(in srgb,var(--tint) 42%, var(--canvas)),var(--canvas) 80%); border:1px solid var(--rule); border-radius:15px; padding:15px 18px 12px }
 .brief { padding: 11px 14px; gap: 12px; background: color-mix(in srgb, var(--green) 6%,var(--canvas)); border: 1px solid color-mix(in srgb, var(--green) 14%,var(--canvas)); border-radius: 12px; margin-top: 13px }
 .controls { flex-wrap: wrap; gap: 6px; margin-top: 16px }
 .controls input { min-width: 120px; max-width: 245px; flex: 1; font-size: 12px }
 .controls button:last-child { margin-left: auto }
 .controls .segments button { padding-inline: 9px }
-.note { margin: -6px 0 14px; font-size: 12px }
-.metrics { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 16px }
-.metrics strong { display: block; margin-top: 2px; font-size: clamp(22px,2.65vw,36px); letter-spacing: -.04em; white-space: nowrap }
+.note,.caption { margin: 10px 0; font-size: 12px }
+.metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px }
+.metrics small { display: flex; align-items: center; gap: 6px; font-weight:500 }
+.metrics svg { width:14px; height:14px }
+.metrics strong { display: block; margin-top: 3px; font-size: clamp(22px,2.65vw,33px); line-height:1.2; letter-spacing: -.04em; white-space: nowrap }
+.free { border-left:1px solid var(--border); padding-left: clamp(15px,2.5vw,32px) }
 .candidate strong { color: var(--green) }
-.distribution { height: 14px; border-radius: 6px; margin: 15px 0 10px; background: var(--muted); overflow: hidden; display: flex; gap: 2px }
-.distribution span { min-width: 2px }
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-left: -6px }
-.legend button { color: var(--ink); font-size: 12px }
+.distribution { height: 16px; border-radius: 6px; margin: 14px 0 7px; overflow: hidden; display: flex; gap: 2px }
+.distribution button { min-width: 2px; min-height:0; padding:0; margin:0; border:0; border-radius:0; flex-basis:0; box-shadow:none }
+.distribution button:focus-visible { outline:2px solid var(--ink); outline-offset:-2px }
+.distribution button:hover { filter:brightness(1.1); opacity:1!important }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 5px; margin:0 -6px }
+.legend button { color: var(--ink); font-size: 12px; min-height:25px }
+.legend select { min-height:25px; max-width:150px; font-size:12px; padding:2px 6px; margin-left:auto }
 .legend button[aria-pressed=true] { background: var(--tint) }
-.legend button.reset { color: var(--link) }
+.applied { margin-bottom:10px; flex-wrap:wrap }
+.applied button:not(.end) { padding:1px 8px; min-height:25px; background:var(--tint); white-space:normal; overflow-wrap:anywhere }
+.picks { min-height:0; display:flex; flex:1; flex-direction:column; gap:12px; padding:18px var(--gutter) }
+.picks p { font-size:12px }
+.pick-files { overflow:auto; min-height:0 }
+.pick-files label:hover { background:var(--muted) }
+.pick-files label:has(input:not(:checked)) { background:var(--muted); color:var(--dim) }
+.pick-files small.path { font-size:11px }
+.action-bar { gap:9px }
+.action-bar .grow { overflow-wrap:anywhere }
+.action-bar strong { display:block }
+.action-bar button.large { padding-inline:14px }
 .alerts { background: color-mix(in srgb,var(--warning) 7%,transparent); border-radius: 8px; padding: 8px 11px; font-size: 12px; margin-top: 9px; overflow-wrap: anywhere }
 .alerts[open] { max-height: 160px; overflow: auto }
 .alerts div + div, summary + div { margin-top: 5px }
@@ -302,7 +421,7 @@ async function cleanup() {
 .entry { border-top: 1px solid var(--rule) }
 .size { width: 79px; flex: none; text-align: right; font-size: 12px; white-space: nowrap }
 .group { padding: 0 14px }
-.group-name { text-align: left; background: none; border: 0; box-shadow: none; padding: 12px 0; font-size: 13px; white-space: nowrap }
+.group-name { text-align: left; background: none; border: 0; box-shadow: none; padding: 10px 0; font-size: 13px; white-space: nowrap }
 .group-name:hover { background: transparent!important; color: var(--link) }
 .group-name strong, .group-name .path { display: block; font-weight: 500 }
 .group-name .path { font-size: 11px; margin-top: 2px; font-weight: 400 }
@@ -312,4 +431,14 @@ async function cleanup() {
 .details { background: var(--muted); padding: 12px 16px }
 .details > small { display: block; margin: 4px 0 }
 .file { border-top: 1px solid var(--rule); padding: 9px 0 }
+@media (max-width:920px), (max-height:660px) {
+  .breakdown { padding:12px 14px 9px }
+  .metrics { gap:10px }
+  .metrics small { font-size:11px }
+  .legend button,.legend small { font-size:11px }
+  .legend { gap:1px }
+  .lanes .segments button,.controls .segments button { padding-inline:7px }
+  .action-bar { gap:6px }
+  .action-bar button.large { padding-inline:10px }
+}
 </style>

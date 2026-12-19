@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { api, type Snapshot } from './api'
+import { api, type Receipt, type Snapshot } from './api'
 import { language, t, setHome } from './display'
 
 export const snapshot = shallowRef<Snapshot>()
@@ -11,7 +11,7 @@ export const dirty = ref(false)
 // A link from Trends or AI insights can narrow the next view, never select files.
 export const reviewTarget = ref('')
 // The last response survives navigation but never enters the persistent snapshot.
-export const lastAdvice = shallowRef<{scanId: string; at: number; model: string; text: string}>()
+export const lastAdvice = shallowRef<{scanId?: string; at: number; model: string; text: string; focus: string}>()
 let timeout = 0
 let revision = 0
 export const syncFailed = ref(false)
@@ -28,6 +28,25 @@ export function accept(next: Snapshot) {
   language.value = next.settings.language
   document.documentElement.lang = language.value === 'en' ? 'en' : 'zh-CN'
   document.documentElement.dataset.theme = next.settings.theme
+}
+
+// The journal write succeeded. Even if another process holds the state lock,
+// never offer the previous scan again or make a completed move look like a retry.
+export async function refreshAfterReceipt(receipt: Receipt) {
+  try {
+    accept(await api.state())
+    return true
+  } catch {
+    const prior = snapshot.value
+    if (prior) {
+      snapshot.value = {
+        ...prior, latest: null,
+        receipts: [receipt, ...prior.receipts.filter(r => r.id !== receipt.id)],
+      }
+    }
+    syncFailed.value = true
+    return false
+  }
 }
 
 // Explicit operations take priority over any read already in flight.

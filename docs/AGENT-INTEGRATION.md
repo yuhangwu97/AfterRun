@@ -89,7 +89,7 @@ afterrun restore BATCH_ID
 
 `afterrun run-due` processes at most one due occurrence of the plan saved in the app. **If automatic moves are enabled this command can move files.** A system scheduler is optional. The app itself checks once per minute while running.
 
-## Review coding context · 核对编程助手配置
+## Agent checkup · 助手体检
 
 Use the CLI locally. The [inventory commands](CODING-INSIGHTS.md) show file metadata, MCP configuration hints and registered AfterRun sessions. The optional last command reads selected text. Replace the two IDs with values from the first command. Terminal logs can retain excerpts and repeated lines. Keep the output private.
 
