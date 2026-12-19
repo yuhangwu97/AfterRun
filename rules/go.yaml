@@ -1,0 +1,5 @@
+version: 1
+tool: Go
+# https://go.dev/src/cmd/go/internal/cache/cache.go
+groups:
+  - { id: dev-go-build, base: dev-go-build, path: ., category: cache }

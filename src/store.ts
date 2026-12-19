@@ -8,6 +8,8 @@ export const pending = ref('')
 export const error = ref('')
 export const notice = ref('')
 export const dirty = ref(false)
+// The last response survives navigation but never enters the persistent snapshot.
+export const lastAdvice = shallowRef<{scanId: string; at: number; model: string; text: string}>()
 let timeout = 0
 let revision = 0
 export const syncFailed = ref(false)

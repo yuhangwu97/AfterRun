@@ -1,0 +1,6 @@
+version: 1
+tool: npm
+# https://docs.npmjs.com/cli/v11/commands/npm-cache/
+groups:
+  - { id: dev-npm-cache, base: dev-npm-cache, path: ., category: cache }
+  - { id: dev-npm-temp,  base: dev-npm-temp,  path: ., category: temp }

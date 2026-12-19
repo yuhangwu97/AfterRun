@@ -1,0 +1,5 @@
+version: 1
+tool: Xcode
+# https://clang.llvm.org/docs/Modules.html
+groups:
+  - { id: dev-xcode-modules, base: dev-xcode-modules, path: ., category: cache }

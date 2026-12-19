@@ -1,0 +1,5 @@
+version: 1
+tool: Chromium
+# https://chromium.googlesource.com/chromium/src/+/main/docs/user_data_dir.md
+groups:
+  - { id: browser-chromium, base: browser-chromium, path: ., category: cache }

@@ -7,6 +7,8 @@ export interface Settings {
   retention_days: number
   logs: boolean
   scratch: boolean
+  dev_cache: boolean
+  browser_cache: boolean
   cadence: 'manual'|'daily'|'weekly'
   automatic: boolean
   low_space_gb: number
@@ -16,8 +18,8 @@ export interface Settings {
   notifications: boolean
 }
 export interface Candidate { id: string; group_id: string; path: string; bytes: number; modified: number }
-export interface Group { id: string; tool: string; category: string; path: string; kind: 'readonly'|'log'|'task'; files: number; bytes: number; eligible: number }
-export interface Scan { id: string; at: number; groups: Group[]; candidates: Candidate[]; warnings: string[]; free: number; total: number }
+export interface Group { id: string; tool: string; category: string; path: string; kind: 'readonly'|'log'|'task'|'dev'|'browser'; files: number; bytes: number; eligible: number }
+export interface Scan { id: string; at: number; groups: Group[]; candidates: Candidate[]; warnings: string[]; manual_truncated: boolean; free: number; total: number }
 export interface Task { id: string; name: string; path: string; created_at: number; finished_at: number|null }
 export interface EntryInfo { path: string; bytes: number; state: 'skipped'|'restored'|'staged'|'trash'|'unavailable'; trash_name: string|null }
 export interface Receipt { scheduled: boolean; free_change: number|null; id: string; at: number; moved: number; restored: number; bytes: number; errors: string[]; recoverable: number }

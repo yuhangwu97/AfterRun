@@ -1,0 +1,415 @@
+//! Read-only advice. Never accept a prompt, file name, URL path or action from
+//! a model. Regenerate the reviewed aggregate locally before each request.
+use crate::{Point, Scan, Settings};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, ffi::CString};
+
+#[derive(Serialize)]
+pub struct Preview {
+    pub stamp: String,
+    pub message: String,
+    pub endpoint: String,
+    pub model: String,
+    #[serde(skip)]
+    ranking: Option<Ranking>,
+}
+
+struct Ranking {
+    zh: bool,
+    candidates: BTreeMap<&'static str, u64>,
+}
+
+impl Ranking {
+    // Only use the order of known tool names from the reply. Sizes, policy
+    // and next steps always come from the reviewed local inventory.
+    fn render(&self, reply: &str) -> Result<String> {
+        let mut ordered = Vec::new();
+        for line in reply.lines() {
+            let line = line.to_ascii_lowercase();
+            let mut mentions = Vec::new();
+            for (&tool, &bytes) in &self.candidates {
+                let token = tool.to_ascii_lowercase();
+                if let Some((at, _)) = line.match_indices(&token).find(|(at, _)| {
+                    !line[..*at].ends_with(char::is_alphanumeric)
+                        && !line[*at + token.len()..].starts_with(char::is_alphanumeric)
+                }) {
+                    mentions.push((at, tool, bytes));
+                }
+            }
+            mentions.sort_unstable();
+            for (_, tool, bytes) in mentions {
+                if !ordered.contains(&(tool, bytes)) {
+                    ordered.push((tool, bytes));
+                }
+            }
+        }
+        ensure!(!ordered.is_empty(), "模型没有返回有效的候选工具，请直接查看本机清单 · No matching tool in reply. Review the local list.");
+        let mut lines = vec![if self.zh {
+            "模型建议的核对顺序 · 容量和操作说明来自本机扫描".to_string()
+        } else {
+            "Model review order · Sizes and guidance from AfterRun".to_string()
+        }];
+        for (index, (tool, bytes)) in ordered.into_iter().take(3).enumerate() {
+            let (zh, en) = match tool {
+                "Codex" | "Claude Code" => (
+                    "核对旧诊断日志，保留仍在排障的记录。",
+                    "Check old logs and retain any needed for diagnosis.",
+                ),
+                "AfterRun" => (
+                    "核对已结束任务，保留仍需使用的中间文件。",
+                    "Review finished tasks and keep any needed outputs.",
+                ),
+                "Playwright" | "Chromium" => (
+                    "先退出浏览器，仅手动核对 HTTP 缓存。",
+                    "Quit the browser and manually review HTTP cache entries.",
+                ),
+                _ => (
+                    "仅手动核对缓存。离线构建时建议保留。",
+                    "Review caches manually. Keep them for offline builds.",
+                ),
+            };
+            let amount = if bytes < 10_000 {
+                format!("{bytes} B")
+            } else {
+                format!("{:.2} MB", bytes as f64 / 1e6)
+            };
+            lines.push(format!(
+                "{}. {tool} · {amount}\n{}",
+                index + 1,
+                if self.zh { zh } else { en }
+            ));
+        }
+        Ok(lines.join("\n\n"))
+    }
+}
+
+impl Preview {
+    fn bound_stamp(&self, endpoint: &str, model: &str, time: i64) -> String {
+        let mut digest = Sha256::new();
+        digest.update(time.to_le_bytes());
+        digest.update(self.stamp.as_bytes());
+        digest.update(endpoint.as_bytes());
+        digest.update([0]);
+        digest.update(model.as_bytes());
+        format!("{time}-{:x}", digest.finalize())
+    }
+    pub fn for_destination(mut self, endpoint: String, model: String) -> Result<Self> {
+        ensure!(
+            valid_endpoint(&endpoint),
+            "请核对服务地址 · Invalid service URL"
+        );
+        self.stamp = self.bound_stamp(&endpoint, &model, chrono::Utc::now().timestamp());
+        self.endpoint = endpoint;
+        self.model = model;
+        Ok(self)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub endpoint: String,
+    pub model: String,
+    pub key: String,
+    pub stamp: String,
+    pub focus: String,
+    pub confirm: bool,
+}
+
+const TOOLS: &[&str] = &[
+    "Codex",
+    "Claude Code",
+    "Cursor",
+    "Gemini CLI",
+    "OpenCode",
+    "AfterRun",
+    "npm",
+    "Cargo",
+    "Go",
+    "pip",
+    "Xcode",
+    "Playwright",
+    "Chromium",
+];
+
+pub(crate) fn preview(
+    scan: &Scan,
+    points: &[Point],
+    cfg: &Settings,
+    focus: &str,
+) -> Result<Preview> {
+    let zh = cfg.language == "zh";
+    let objective = match (focus, zh) {
+        ("space", true) => "根据下列候选容量和重建成本，选出最值得先核对的最多三个工具。优先旧日志，避免影响离线构建。每行仅输出一个原始工具名称，不要数字和解释。",
+        ("growth", true) => "只解释有观测数据的变化，简短提出两个可能原因及核实办法。不得预测或把猜测当作事实。",
+        ("schedule", true) => "请用简体中文给出一份仅扫描的计划。用三行分别建议扫描频率（每天或每周）、保留天数和可用空间提醒阈值（GB），每行简述理由。不列出工具，不建议删除。",
+        ("space", false) => "Choose up to three tools for review by eligible size and rebuild cost. Favor old logs and preserve offline builds. Reply with exact tool names only, one per line. No numbers or explanations.",
+        ("growth", false) => "Discuss only measured changes. Suggest two possible causes and how to check them. Do not forecast.",
+        ("schedule", false) => "Suggest a scan-only plan in three lines, with brief reasons. Choose daily or weekly scans, retention in days, and a low-space threshold in GB. Do not list tools or recommend deletion.",
+        _ => bail!("Unknown analysis type"),
+    };
+    let mut totals = BTreeMap::<&str, (u64, u64)>::new();
+    for group in &scan.groups {
+        // This is deliberately a closed list even if local SQLite is modified.
+        let Some(&tool) = TOOLS.iter().find(|&&name| name == group.tool) else {
+            continue;
+        };
+        let sum = totals.entry(tool).or_default();
+        sum.0 = sum.0.saturating_add(group.bytes);
+        sum.1 = sum.1.saturating_add(group.eligible);
+    }
+    let baseline = points
+        .iter()
+        .find(|p| p.at >= scan.at - 7 * 86400 && p.at < scan.at && scan.warnings.is_empty());
+    let mut ranking = None;
+    let mut text;
+    if focus == "space" {
+        let candidates = totals
+            .iter()
+            .filter(|(_, (_, bytes))| *bytes > 0)
+            .map(|(&name, &(_, bytes))| (name, bytes))
+            .collect::<BTreeMap<_, _>>();
+        ensure!(
+            !candidates.is_empty(),
+            "没有可整理的文件，无需发送分析请求 · No eligible files to rank"
+        );
+        text = objective.to_string();
+        text.push_str(if zh {
+            "\n工具 | 本批可核对字节数"
+        } else {
+            "\nTool | Eligible bytes in this batch"
+        });
+        for (tool, bytes) in &candidates {
+            text.push_str(&format!("\n{tool} | {bytes}"));
+        }
+        ranking = Some(Ranking { zh, candidates });
+    } else if focus == "schedule" {
+        let eligible = totals
+            .values()
+            .map(|&(_, bytes)| bytes as u128)
+            .sum::<u128>();
+        let free = scan.free as f64 / 1e9;
+        let capacity = scan.total as f64 / 1e9;
+        let days = cfg.retention_days;
+        let alert = cfg.low_space_gb;
+        let partial = !scan.warnings.is_empty() || scan.manual_truncated;
+        let mb = eligible as f64 / 1e6;
+        text = if zh {
+            let quality = if partial { "不完整" } else { "完整" };
+            format!("磁盘容量 {capacity:.1} GB，当前可用 {free:.1} GB。扫描{quality}，本批候选共 {mb:.2} MB。文件至少保留 {days} 天（不影响趋势历史），低空间提醒阈值 {alert} GB（0 表示关闭）。\n{objective}")
+        } else {
+            format!("Disk capacity {capacity:.1} GB, free {free:.1} GB. Partial scan: {partial}. Eligible batch: {mb:.2} MB. Minimum file age: {days} days (independent of trend history), alert: {alert} GB (0 means off).\n{objective}")
+        };
+    } else {
+        let before = baseline.context("请在不同日期完成两次无警告扫描，间隔不超过 7 天。未发送请求 · Two complete scans on different days within a week are required. Nothing sent.")?;
+        let hours = (scan.at - before.at) as f64 / 3600.0;
+        text = if zh {
+            format!(
+                "下表为相隔 {hours:.1} 小时的两次本机扫描。\n占用增长的工具 | 上次 MB | 本次 MB | 增长 MB"
+            )
+        } else {
+            format!(
+                "Two local scans {hours:.1} hours apart.\nGrowing tool | Prior MB | Current MB | Increase MB"
+            )
+        };
+        let mut compared = 0;
+        for (name, (bytes, _)) in totals {
+            let Some(&old) = before.tools.get(name) else {
+                continue;
+            };
+            if old >= bytes {
+                continue;
+            }
+            compared += 1;
+            let old = old as f64 / 1e6;
+            let now = bytes as f64 / 1e6;
+            text.push_str(&format!(
+                "\n{name} | {old:.2} | {now:.2} | {:+.2}",
+                now - old
+            ));
+        }
+        ensure!(
+            compared > 0,
+            "未观察到可比工具的占用增长，未发送请求 · No observed growth among comparable tools. Nothing sent."
+        );
+        text.push_str(if zh {
+            "\n请用简体中文回答。只给建议，不提供命令。"
+        } else {
+            "\nAnswer briefly in English. No commands. "
+        });
+        text.push_str(objective);
+    }
+    let mut digest = Sha256::new();
+    digest.update(scan.id.as_bytes());
+    digest.update(focus.as_bytes());
+    digest.update(text.as_bytes());
+    Ok(Preview {
+        stamp: format!("{:x}", digest.finalize()),
+        message: text,
+        model: String::new(),
+        endpoint: String::new(),
+        ranking,
+    })
+}
+
+extern "C" {
+    fn ar_model_post(
+        endpoint: *const libc::c_char,
+        auth: *const libc::c_char,
+        body: *const libc::c_char,
+        output: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+    ) -> libc::c_long;
+}
+
+fn valid_endpoint(base: &str) -> bool {
+    let Some(origin) = base.strip_suffix("/v1") else {
+        return false;
+    };
+    if let Some(port) = origin.strip_prefix("http://127.0.0.1:") {
+        return port
+            .parse::<u16>()
+            .is_ok_and(|v| v >= 1024 && v.to_string() == port);
+    }
+    // No query, credentials, ambiguous IP form or port in an HTTPS host.
+    let Some(host) = origin.strip_prefix("https://") else {
+        return false;
+    };
+    host.len() <= 253
+        && host.contains('.')
+        && host
+            .rsplit('.')
+            .next()
+            .is_some_and(|s| s.len() >= 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
+        && host.split('.').all(|s| {
+            (1..=63).contains(&s.len())
+                && !s.starts_with('-')
+                && !s.ends_with('-')
+                && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// Call after releasing the engine lock. The caller must rebuild the preview
+/// using the current scan; no data from the webview enters the user message.
+pub fn analyze(request: Request, current: Preview) -> Result<String> {
+    let time = request
+        .stamp
+        .split_once('-')
+        .and_then(|(time, _)| time.parse::<i64>().ok())
+        .unwrap_or_default();
+    ensure!(
+        request.confirm
+            && (0..=600).contains(&chrono::Utc::now().timestamp().saturating_sub(time))
+            && request.stamp == current.bound_stamp(&request.endpoint, &request.model, time),
+        "预览已过期或分析条件变化，请重新核对 · Report expired or changed. Preview again."
+    );
+    let base = &request.endpoint;
+    ensure!(
+        valid_endpoint(base),
+        "仅支持 https://域名/v1 或 http://127.0.0.1:端口/v1 · Invalid service URL"
+    );
+    ensure!(
+        (1..=160).contains(&request.model.len())
+            && request
+                .model
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.:/@".contains(&b)),
+        "请检查模型名 · Invalid model ID"
+    );
+    ensure!(
+        request.key.len() <= 2048 && request.key.bytes().all(|b| b.is_ascii_graphic()),
+        "请检查密钥格式 · Invalid key format"
+    );
+    let local = base.starts_with("http://");
+    ensure!(
+        local == request.key.is_empty(),
+        "本机连接不传密钥，云端连接需要密钥 · Use a key only for HTTPS"
+    );
+    let url = CString::new(format!("{base}/chat/completions"))?;
+    let auth = CString::new(if local {
+        String::new()
+    } else {
+        format!("Authorization: Bearer {}", request.key)
+    })?;
+    let mut payload = serde_json::json!({
+        "model": request.model,
+        "messages":[{"role":"user","content":current.message}],
+        "stream":false
+    });
+    let limit_key = if base == "https://api.openai.com/v1" {
+        "max_completion_tokens"
+    } else {
+        "max_tokens"
+    };
+    payload[limit_key] = 1024.into();
+    // Keep the short answer budget available for visible recommendations.
+    if base == "https://api.deepseek.com/v1" {
+        payload["thinking"] = serde_json::json!({"type":"disabled"});
+    }
+    let body = CString::new(serde_json::to_vec(&payload)?)?;
+    let mut buffer = vec![0u8; 128 * 1024];
+    let mut length = 0;
+    // SAFETY: all input strings remain valid during this synchronous call,
+    // and the callback enforces the actual length of the output allocation.
+    let status = unsafe {
+        ar_model_post(
+            url.as_ptr(),
+            auth.as_ptr(),
+            body.as_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut length,
+        )
+    };
+    match status {
+        200 => (),
+        -2 => bail!("分析超时，未自动重试 · Timed out. No automatic retry."),
+        -3 => bail!("模型响应过大 · Response exceeds the size limit"),
+        401 | 403 => {
+            bail!("服务拒绝授权，请核对密钥和模型权限 · Check the API key and model access")
+        }
+        404 => bail!("未找到接口或模型，请核对服务地址和模型名 · Check the service and model name"),
+        429 => bail!("请求受限，请核对额度或稍后重试 · Check your quota or try later"),
+        300..=399 => bail!("已拒绝重定向，请使用最终服务地址 · Redirect refused"),
+        400..=599 => bail!("模型服务返回 HTTP {status} · Model service error"),
+        _ => bail!("无法连接服务，请核对地址及服务状态 · Cannot connect to the service"),
+    }
+    let raw: serde_json::Value = serde_json::from_slice(&buffer[..length])
+        .map_err(|_| anyhow::anyhow!("无法解析模型响应 · Invalid JSON response"))?;
+    let reply = raw["choices"][0]["message"]["content"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() < 32_768)
+        .context("未收到有效分析内容 · No usable response from the model")?;
+    ensure!(
+        local || !reply.contains(&request.key),
+        "Unexpected response"
+    );
+    if let Some(ranking) = current.ranking {
+        return ranking.render(reply);
+    }
+    // Small instruction models sometimes loop over a numbered list. Do not
+    // present a repeated line as a usable plan or a trend explanation.
+    let mut seen = BTreeMap::<&str, u32>::new();
+    for line in reply.lines() {
+        let body = line
+            .trim_start_matches(|c: char| {
+                c.is_ascii_digit() || c.is_whitespace() || ".-、)•*".contains(c)
+            })
+            .trim_end();
+        if body.chars().count() >= 3 {
+            let count = seen.entry(body).or_default();
+            *count += 1;
+            ensure!(*count < 5, "模型输出重复，未采纳这次建议。可换用其他模型 · Repetitive model output. Try a different model.");
+        }
+    }
+    if raw["choices"][0]["finish_reason"] == "length" {
+        return Ok(format!(
+            "{reply}\n\n（已达到本次输出上限 · Output limit reached）"
+        ));
+    }
+    Ok(reply.to_owned())
+}

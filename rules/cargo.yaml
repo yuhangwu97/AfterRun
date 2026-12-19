@@ -1,0 +1,5 @@
+version: 1
+tool: Cargo
+# https://doc.rust-lang.org/cargo/guide/cargo-home.html
+groups:
+  - { id: dev-cargo-archives, base: dev-cargo-archives, path: ., category: downloads }

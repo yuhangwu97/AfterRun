@@ -9,8 +9,8 @@ import { t } from './display'
     <div class="hero">
       <div class="copy">
         <div class="eyebrow">AfterRun</div>
-        <h2>{{ t('看看 AI 工具用了多少空间', 'See where your disk space goes') }}</h2>
-        <p>{{ t('检查 Codex、Claude Code 等工具的本地目录。首次扫描只统计文件，不移动任何内容。', 'Check local storage used by Codex, Claude Code and more. Your first scan only measures files. Nothing is moved.') }}</p>
+        <h2>{{ t('看看开发工具用了多少空间', 'See where your disk space goes') }}</h2>
+        <p>{{ t('检查 Codex、Claude Code、开发工具和浏览器缓存。首次扫描只统计文件，不移动任何内容。', 'Review AI tools, developer caches and browser storage. Your first scan only measures files. Nothing is moved.') }}</p>
         <button class="primary large" :disabled="!!pending" @click="rescan">
           <LoaderCircle class="spin" v-if="pending" /><ScanLine v-else/>
           {{ pending ? t('正在扫描…', 'Scanning…') : t('开始扫描', 'Start scan') }}

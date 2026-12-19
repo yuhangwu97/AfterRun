@@ -1,0 +1,5 @@
+version: 1
+tool: Playwright
+# https://github.com/microsoft/playwright.dev/blob/main/mcp/configuration/user-profile.mdx
+groups:
+  - { id: browser-playwright-mcp, base: browser-playwright-mcp, path: ., category: cache }

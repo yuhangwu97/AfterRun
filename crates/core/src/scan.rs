@@ -32,6 +32,13 @@ const RULES: &[&str] = &[
     include_str!("../../../rules/opencode.yaml"),
     include_str!("../../../rules/gemini.yaml"),
     include_str!("../../../rules/playwright.yaml"),
+    include_str!("../../../rules/npm.yaml"),
+    include_str!("../../../rules/cargo.yaml"),
+    include_str!("../../../rules/go.yaml"),
+    include_str!("../../../rules/pip.yaml"),
+    include_str!("../../../rules/xcode.yaml"),
+    include_str!("../../../rules/chromium.yaml"),
+    include_str!("../../../rules/playwright-mcp.yaml"),
 ];
 const CODEX_LOGS: &str = "Library/Logs/com.openai.codex";
 
@@ -75,6 +82,29 @@ fn clean_absolute(path: &Path) -> bool {
             .all(|p| matches!(p, Component::RootDir | Component::Normal(_)))
 }
 
+/// Independent of YAML and of environment overrides. A previously read-only
+/// rule cannot opt a user-selected filesystem location into manual cleanup.
+fn cache_spec(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match id {
+        "dev-npm-cache" => ("npm", "cache", ".npm/_cacache"),
+        "dev-npm-temp" => ("npm", "temp", ".npm/_cacache/tmp"),
+        "dev-cargo-archives" => ("Cargo", "downloads", ".cargo/registry/cache"),
+        "dev-go-build" => ("Go", "cache", "Library/Caches/go-build"),
+        "dev-pip-http" => ("pip", "cache", "Library/Caches/pip/http"),
+        "dev-pip-http-v2" => ("pip", "cache", "Library/Caches/pip/http-v2"),
+        "dev-pip-wheels" => ("pip", "downloads", "Library/Caches/pip/wheels"),
+        "dev-xcode-modules" => (
+            "Xcode",
+            "cache",
+            "Library/Developer/Xcode/DerivedData/ModuleCache.noindex",
+        ),
+        "browser-chromium" => ("Chromium", "cache", "Library/Caches/Chromium"),
+        "playwright-browsers" => ("Playwright", "downloads", "Library/Caches/ms-playwright"),
+        "browser-playwright-mcp" => ("Playwright", "cache", "Library/Caches/ms-playwright-mcp"),
+        _ => return None,
+    })
+}
+
 fn base(home: &Path, key: &str) -> Result<Option<(PathBuf, bool)>> {
     let (relative, variable) = match key {
         "codex" => (".codex", Some("CODEX_HOME")),
@@ -86,8 +116,16 @@ fn base(home: &Path, key: &str) -> Result<Option<(PathBuf, bool)>> {
         "opencode" => (".local/share/opencode", None),
         "opencode_cache" => (".cache/opencode", None),
         "gemini" => (".gemini", None),
-        "playwright" => ("Library/Caches/ms-playwright", None),
-        _ => anyhow::bail!("Unknown inventory base {key}"),
+        _ => {
+            let id = if key == "playwright" {
+                "playwright-browsers"
+            } else {
+                key
+            };
+            let (_, _, location) =
+                cache_spec(id).with_context(|| format!("Unknown inventory base {key}"))?;
+            (location, None)
+        }
     };
     let default = home.join(relative);
     if let Some(value) = variable.and_then(env::var_os).filter(|s| !s.is_empty()) {
@@ -148,6 +186,25 @@ fn catalog(home: &Path, data: &Path) -> Result<Vec<Entry>> {
                     }
                     _ => false,
                 };
+            let kind = if let Some((tool, category, location)) = cache_spec(&rule.id) {
+                ensure!(
+                    !custom
+                        && file.tool == tool
+                        && rule.category == category
+                        && path == home.join(location),
+                    "Mismatched cache rule {}",
+                    rule.id
+                );
+                if rule.id.starts_with("dev-") {
+                    "dev"
+                } else {
+                    "browser"
+                }
+            } else if log {
+                "log"
+            } else {
+                "readonly"
+            };
             entries.push(Entry {
                 tool: file.tool.clone(),
                 category: rule.category,
@@ -156,7 +213,7 @@ fn catalog(home: &Path, data: &Path) -> Result<Vec<Entry>> {
                     path,
                     finished_at: None,
                     members: HashSet::new(),
-                    kind: if log { "log" } else { "readonly" }.into(),
+                    kind: kind.into(),
                 },
             });
         }
@@ -241,7 +298,7 @@ fn codex_log(relative: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
-fn disposable_component(component: &str) -> bool {
+pub(crate) fn disposable_component(component: &str) -> bool {
     let name = component.to_ascii_lowercase();
     if name.is_empty()
         || name.starts_with('.')
@@ -283,6 +340,138 @@ fn disposable_component(component: &str) -> bool {
     .any(|ext| name.ends_with(ext))
 }
 
+fn lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn cargo_archive(registry: &str, name: &str) -> bool {
+    let Some((package, version)) = name.strip_suffix(".crate").and_then(|s| s.rsplit_once('-'))
+    else {
+        return false;
+    };
+    registry
+        .strip_prefix("index.crates.io-")
+        .is_some_and(|s| lower_hex(s, 16))
+        && (1..=64).contains(&package.len())
+        && package
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        && version.split('.').count() == 3
+        && version
+            .split('.')
+            .all(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn clang_module(dir: &str, name: &str) -> bool {
+    let hash = |v: &str| {
+        (6..=16).contains(&v.len())
+            && v.bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    };
+    let Some((module, suffix)) = name.strip_suffix(".pcm").and_then(|s| s.rsplit_once('-')) else {
+        return false;
+    };
+    hash(dir)
+        && hash(suffix)
+        && !module.is_empty()
+        && module
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn browser_entry(id: &str, parts: &[&str]) -> bool {
+    let profile_cache = match id {
+        "browser-chromium" => parts,
+        "playwright-browsers" | "browser-playwright-mcp" => {
+            let Some((workspace, rest)) = parts.split_first() else {
+                return false;
+            };
+            let Some((channel, hash)) = workspace.rsplit_once('-') else {
+                return false;
+            };
+            if !matches!(channel, "mcp-chrome" | "mcp-chromium" | "mcp-msedge")
+                || !(6..=64).contains(&hash.len())
+                || !lower_hex(hash, hash.len())
+            {
+                return false;
+            }
+            rest
+        }
+        _ => return false,
+    };
+    let [profile, "Cache", "Cache_Data", file] = profile_cache else {
+        return false;
+    };
+    if *profile != "Default"
+        && !profile.strip_prefix("Profile ").is_some_and(|n| {
+            !n.starts_with('0')
+                && (1..=6).contains(&n.len())
+                && n.bytes().all(|b| b.is_ascii_digit())
+        })
+    {
+        return false;
+    }
+    // Only a self-contained HTTP cache entry or an already-doomed stream.
+    // Exclude cookies, extension state, profile DBs, indices and GPU caches.
+    if let Some(key) = file.strip_suffix("_0") {
+        return lower_hex(key, 16);
+    }
+    let Some((key, generation)) = file
+        .strip_prefix("todelete_")
+        .and_then(|s| s.rsplit_once('_'))
+    else {
+        return false;
+    };
+    generation
+        .parse::<u64>()
+        .is_ok_and(|n| n > 0 && n.to_string() == generation)
+        && key
+            .split_once('_')
+            .is_some_and(|(key, stream)| lower_hex(key, 16) && matches!(stream, "0" | "1" | "s"))
+}
+
+fn cache_entry(root: &Root, relative: &str) -> bool {
+    let Some((_, _, location)) = cache_spec(&root.id) else {
+        return false;
+    };
+    if !root.path.ends_with(location) {
+        return false;
+    }
+    let parts: Vec<_> = relative.split('/').collect();
+    match (root.id.as_str(), parts.as_slice()) {
+        ("dev-npm-cache", ["content-v2", "sha512", a, b, tail]) => {
+            lower_hex(a, 2) && lower_hex(b, 2) && lower_hex(tail, 124)
+        }
+        ("dev-npm-temp", [name]) => uuid_name(name),
+        ("dev-cargo-archives", [registry, file]) => cargo_archive(registry, file),
+        ("dev-go-build", [prefix, file]) => file.rsplit_once('-').is_some_and(|(hash, kind)| {
+            matches!(kind, "a" | "d")
+                && lower_hex(hash, 64)
+                && lower_hex(prefix, 2)
+                && hash.starts_with(*prefix)
+        }),
+        ("dev-pip-http" | "dev-pip-http-v2", [a, b, c, d, e, file]) => {
+            let hash = if root.id == "dev-pip-http-v2" {
+                file.strip_suffix(".body").unwrap_or(file)
+            } else {
+                file
+            };
+            lower_hex(hash, 56)
+                && [a, b, c, d, e]
+                    .iter()
+                    .enumerate()
+                    .all(|(i, part)| hash.get(i..i + 1) == Some(**part))
+        }
+        ("dev-xcode-modules", [dir, file]) => clang_module(dir, file),
+        (id, parts) if root.kind == "browser" => browser_entry(id, parts),
+        // Locally built pip wheels may be irreplaceable.
+        _ => false,
+    }
+}
+
 /// Lexical policy for a root obtained from a *fresh* catalog. Also used when
 /// restoring a trashed file, when no metadata exists at its old location.
 pub fn authorized(root: &Root, file: &Path) -> bool {
@@ -296,6 +485,7 @@ pub fn authorized(root: &Root, file: &Path) -> bool {
         return false;
     }
     match root.kind.as_str() {
+        "dev" | "browser" => cache_entry(root, relative),
         "log" => match root.id.as_str() {
             "codex-desktop-logs" => root.path.ends_with(CODEX_LOGS) && codex_log(relative),
             "claude-debug" => {
@@ -313,9 +503,84 @@ pub fn authorized(root: &Root, file: &Path) -> bool {
     }
 }
 
-fn eligible(root: &Root, file: &Path, settings: &Settings, stat: &libc::stat, now: i64) -> bool {
+fn stale_cache_file(stat: &libc::stat, cutoff: i64) -> bool {
+    // Darwin sys/stat.h. Opening an evicted, dataless entry can download it.
+    const SF_DATALESS: u32 = 0x4000_0000;
+    const PROTECTED_FLAGS: u32 = libc::UF_HIDDEN
+        | libc::UF_APPEND
+        | libc::UF_IMMUTABLE
+        | libc::SF_APPEND
+        | libc::SF_IMMUTABLE
+        | SF_DATALESS;
+    stat.st_mode & libc::S_IFMT == libc::S_IFREG
+        && stat.st_mode & 0o7113 == 0
+        && stat.st_flags & PROTECTED_FLAGS == 0
+        && stat.st_nlink == 1
+        && stat.st_uid == unsafe { libc::geteuid() }
+        && stat.st_mtime > 0
+        && stat.st_mtime <= cutoff
+        && stat.st_atime > 0
+        && stat.st_atime <= cutoff
+}
+
+/// Keep live, partial or multi-stream entries out of both the preview and
+/// the final transaction. No companion's content is ever opened.
+fn cache_ready(root: &Root, file: &Path, dir: RawFd, cutoff: i64) -> bool {
+    let Some(name) = file.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    let missing = |other: &str| CString::new(other).is_ok_and(|s| !present(dir, &s));
+    match root.id.as_str() {
+        "dev-cargo-archives" => {
+            let (Some(registry), Some(package)) = (
+                file.parent().and_then(Path::file_name),
+                name.strip_suffix(".crate"),
+            ) else {
+                return false;
+            };
+            let Some(parent) = root.path.parent() else {
+                return false;
+            };
+            // The extracted copy must still be present. Do not touch the
+            // developer's only (potentially offline) copy of a dependency.
+            let extracted = parent.join("src").join(registry).join(package);
+            directory(&extracted)
+                .and_then(|folder| stat_child(folder.as_raw_fd(), c".cargo-ok"))
+                .is_ok_and(|s| {
+                    s.st_mode & libc::S_IFMT == libc::S_IFREG
+                        && s.st_uid == unsafe { libc::geteuid() }
+                })
+        }
+        "dev-pip-http-v2" => {
+            let companion = name
+                .strip_suffix(".body")
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{name}.body"));
+            CString::new(companion).is_ok_and(|s| match stat_child(dir, &s) {
+                Ok(other) => stale_cache_file(&other, cutoff),
+                Err(e) => e.kind() == io::ErrorKind::NotFound,
+            })
+        }
+        "dev-xcode-modules" => missing(&format!("{name}.lock")),
+        _ if root.kind == "browser" => name
+            .strip_suffix("_0")
+            .is_none_or(|key| missing(&format!("{key}_1")) && missing(&format!("{key}_s"))),
+        _ => true,
+    }
+}
+
+fn eligible(
+    root: &Root,
+    file: &Path,
+    settings: &Settings,
+    stat: &libc::stat,
+    now: i64,
+    dir: RawFd,
+) -> bool {
     let cutoff = now - 86_400 * i64::from(settings.retention_days.max(1));
     let enabled = match root.kind.as_str() {
+        "dev" => settings.dev_cache,
+        "browser" => settings.browser_cache,
         "log" => settings.logs,
         "task" => settings.scratch && root.finished_at.is_some_and(|at| at > 0 && at <= cutoff),
         _ => false,
@@ -327,6 +592,8 @@ fn eligible(root: &Root, file: &Path, settings: &Settings, stat: &libc::stat, no
         && stat.st_mtime > 0
         && stat.st_mtime <= cutoff
         && authorized(root, file)
+        && (!matches!(root.kind.as_str(), "dev" | "browser")
+            || (stale_cache_file(stat, cutoff) && cache_ready(root, file, dir, cutoff)))
 }
 
 /// Re-open the parent directory without following links and re-read the
@@ -335,10 +602,7 @@ pub fn allowed(root: &Root, file: &Path, settings: &Settings, id: &str) -> bool 
     if !authorized(root, file) || (root.kind == "task" && !root.members.contains(id)) {
         return false;
     }
-    let Some(parent) = file
-        .parent()
-        .and_then(|p| unprotected_parent(&root.path, p).ok())
-    else {
+    let Some(parent) = file.parent().and_then(|p| unprotected_parent(root, p).ok()) else {
         return false;
     };
     let Some(name) = file
@@ -347,29 +611,90 @@ pub fn allowed(root: &Root, file: &Path, settings: &Settings, id: &str) -> bool 
     else {
         return false;
     };
-    stat_child(parent.as_raw_fd(), &name)
-        .is_ok_and(|stat| eligible(root, file, settings, &stat, Utc::now().timestamp()))
+    stat_child(parent.as_raw_fd(), &name).is_ok_and(|stat| {
+        eligible(
+            root,
+            file,
+            settings,
+            &stat,
+            Utc::now().timestamp(),
+            parent.as_raw_fd(),
+        )
+    })
 }
 
-fn protected(dir: RawFd) -> bool {
+fn present(dir: RawFd, name: &CStr) -> bool {
+    !matches!(stat_child(dir, name), Err(e) if e.kind() == io::ErrorKind::NotFound)
+}
+
+fn protected_tree(dir: RawFd) -> bool {
     // A git worktree uses a file, a clone uses a directory. Either protects
     // the entire subtree. Unknown/denied marker status also fails closed.
     [c".git", c".hg", c".svn", c".afterrun-keep"]
         .iter()
-        .any(|name| !matches!(stat_child(dir, name), Err(e) if e.kind() == io::ErrorKind::NotFound))
+        .any(|name| present(dir, name))
 }
 
-fn unprotected_parent(root: &Path, parent: &Path) -> io::Result<File> {
-    let mut folder = directory(root)?;
+/// Never infer that a browser profile is disposable merely because an
+/// enclosing task finished. This also applies to regular disk analysis.
+pub(crate) fn protected(dir: RawFd) -> bool {
+    protected_tree(dir)
+        || present(dir, c"Local State")
+        || present(dir, c"Preferences")
+        || match child_dir(dir, c"Default") {
+            Ok(profile) => present(profile.as_raw_fd(), c"Preferences"),
+            Err(e) => e.kind() != io::ErrorKind::NotFound,
+        }
+}
+
+fn profile_busy(dir: RawFd) -> bool {
+    [
+        c"SingletonLock",
+        c"SingletonSocket",
+        c"SingletonCookie",
+        c"LOCK",
+    ]
+    .iter()
+    .any(|name| present(dir, name))
+}
+
+fn excluded_dir(root: &Root, dir: RawFd) -> bool {
+    if root.kind == "task" {
+        return protected(dir);
+    }
+    protected_tree(dir) || (root.kind == "browser" && profile_busy(dir))
+}
+
+fn unprotected_parent(root: &Root, parent: &Path) -> io::Result<File> {
+    let mut start = root.path.as_path();
+    if let Some((_, _, relative)) = cache_spec(&root.id) {
+        // Include opt-out markers on shared parents such as ~/.npm and
+        // ~/Library/Caches/pip even when a group starts further down.
+        let depth = Path::new(relative).components().count();
+        start = root
+            .path
+            .ancestors()
+            .nth(depth - 1)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        if root.id == "browser-chromium" {
+            let user_data = start.join("Application Support/Chromium");
+            match directory(&user_data) {
+                Ok(dir) if !profile_busy(dir.as_raw_fd()) && !protected_tree(dir.as_raw_fd()) => (),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                _ => return Err(io::ErrorKind::PermissionDenied.into()),
+            }
+        }
+    }
+    let mut folder = directory(start)?;
     let relative = parent
-        .strip_prefix(root)
+        .strip_prefix(start)
         .map_err(|_| io::ErrorKind::InvalidInput)?;
-    if protected(folder.as_raw_fd()) {
+    if excluded_dir(root, folder.as_raw_fd()) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     for part in relative.iter() {
         folder = child_dir(folder.as_raw_fd(), &CString::new(part.as_bytes())?)?;
-        if protected(folder.as_raw_fd()) {
+        if excluded_dir(root, folder.as_raw_fd()) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
     }
@@ -409,7 +734,7 @@ fn child_dir(parent: RawFd, name: &CStr) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-fn stat_child(parent: RawFd, name: &CStr) -> io::Result<libc::stat> {
+pub(crate) fn stat_child(parent: RawFd, name: &CStr) -> io::Result<libc::stat> {
     let mut stat = std::mem::MaybeUninit::uninit();
     // SAFETY: stat is writable and only assumed initialized on success.
     unsafe {
@@ -426,10 +751,10 @@ fn stat_child(parent: RawFd, name: &CStr) -> io::Result<libc::stat> {
     }
 }
 
-struct Listing(*mut libc::DIR);
+pub(crate) struct Listing(*mut libc::DIR);
 
 impl Listing {
-    fn new(file: File) -> io::Result<Self> {
+    pub(crate) fn new(file: File) -> io::Result<Self> {
         // SAFETY: fdopendir takes ownership of the valid descriptor on success.
         let dir = unsafe { libc::fdopendir(file.as_raw_fd()) };
         if dir.is_null() {
@@ -439,7 +764,7 @@ impl Listing {
         Ok(Self(dir))
     }
 
-    fn next(&mut self) -> io::Result<Option<&CStr>> {
+    pub(crate) fn next(&mut self) -> io::Result<Option<&CStr>> {
         // SAFETY: the borrowed name stays valid until the next readdir call
         // or drop, both prevented by the mutable borrow.
         unsafe {
@@ -504,6 +829,8 @@ struct Walker<'a> {
     seen: HashSet<(u64, u64)>,
     skipped: usize,
     limited: bool,
+    // Pairs of result group index and its provisional manual-only files.
+    manual: Vec<(usize, Vec<Candidate>)>,
     capture: Option<HashSet<String>>,
 }
 
@@ -515,6 +842,7 @@ impl Walker<'_> {
         path: &Path,
         stat: &libc::stat,
         excluded: bool,
+        dir: RawFd,
     ) {
         let dev = stat.st_dev as u64;
         if stat.st_nlink > 1 && !self.seen.insert((dev, stat.st_ino)) {
@@ -533,7 +861,13 @@ impl Walker<'_> {
             {
                 return;
             }
-        } else if !eligible(root, path, self.settings, stat, self.result.at) {
+        } else if !eligible(root, path, self.settings, stat, self.result.at, dir) {
+            return;
+        }
+        if matches!(root.kind.as_str(), "dev" | "browser")
+            && self.result.candidates.len() >= MAX_CANDIDATES
+        {
+            self.result.manual_truncated = true;
             return;
         }
         let Some(name) = path.to_str() else { return };
@@ -587,7 +921,7 @@ impl Walker<'_> {
             return Ok(());
         }
         let fd = dir.as_raw_fd();
-        let excluded = excluded || protected(fd);
+        let excluded = excluded || excluded_dir(root, fd);
         if excluded && self.capture.is_some() {
             return Ok(());
         }
@@ -606,7 +940,7 @@ impl Walker<'_> {
             }
             path.push(OsStr::from_bytes(name.to_bytes()));
             match stat.st_mode & libc::S_IFMT {
-                libc::S_IFREG => self.count_file(root, group, path, &stat, excluded),
+                libc::S_IFREG => self.count_file(root, group, path, &stat, excluded, fd),
                 libc::S_IFDIR
                     if depth >= MAX_DEPTH
                         || child_dir(fd, name)
@@ -645,7 +979,13 @@ impl Walker<'_> {
             eligible: 0,
         };
         let mut path = root.path.clone();
+        let start = self.result.candidates.len();
         let excluded = root.kind == "readonly"
+            || root.id == "dev-pip-wheels"
+            || (root.kind == "dev" && !self.settings.dev_cache)
+            || (root.kind == "browser" && !self.settings.browser_cache)
+            || (matches!(root.kind.as_str(), "dev" | "browser")
+                && unprotected_parent(&root, &root.path).is_err())
             || (root.kind == "task" && self.capture.is_none() && root.members.is_empty());
         if self
             .walk(&root, &mut group, dir, &mut path, 0, excluded)
@@ -654,7 +994,34 @@ impl Walker<'_> {
             self.skipped += 1;
         }
         if group.files != 0 {
+            // Keep the global preview limit from suppressing eligible logs or
+            // finished tasks when a large developer cache is enumerated first.
+            if matches!(root.kind.as_str(), "dev" | "browser")
+                && self.result.candidates.len() > start
+            {
+                self.manual.push((
+                    self.result.groups.len(),
+                    self.result.candidates.split_off(start),
+                ));
+            }
             self.result.groups.push(group);
+        }
+    }
+
+    fn merge_manual(&mut self) {
+        // Allocate spare preview slots fairly, exhausting small groups first.
+        self.manual.sort_by_key(|(_, files)| files.len());
+        let count = self.manual.len();
+        for (i, (group, mut files)) in self.manual.drain(..).enumerate() {
+            let share = (MAX_CANDIDATES - self.result.candidates.len()) / (count - i);
+            if files.len() > share {
+                self.result.manual_truncated = true;
+                files.sort_by_key(|file| file.modified);
+                files.truncate(share);
+                self.result.groups[group].eligible =
+                    files.iter().fold(0u64, |n, f| n.saturating_add(f.bytes));
+            }
+            self.result.candidates.extend(files);
         }
     }
 }
@@ -686,12 +1053,14 @@ fn new_walker(settings: &Settings, free: u64, total: u64) -> Walker<'_> {
             groups: Vec::new(),
             candidates: Vec::new(),
             warnings: Vec::new(),
+            manual_truncated: false,
             free,
             total,
         },
         seen: HashSet::new(),
         skipped: 0,
         limited: false,
+        manual: vec![],
         capture: None,
     }
 }
@@ -743,6 +1112,7 @@ pub fn scan(home: &Path, data: &Path, settings: &Settings) -> Result<Scan> {
         }
         walker.group(entry);
     }
+    walker.merge_manual();
     let mut result = walker.result;
     let zh = settings.language == "zh";
     for (key, variable) in [("codex", "CODEX_HOME"), ("claude", "CLAUDE_CONFIG_DIR")] {

@@ -11,13 +11,14 @@ const names: Record<string, [string, string]> = {
   cache: ['缓存', 'Caches'],
   extensions: ['扩展与插件', 'Extensions'],
   scratch: ['任务临时区', 'Task folders'],
-  downloads: ['浏览器下载', 'Browser downloads'],
+  downloads: ['下载缓存', 'Downloads'],
   state: ['本地数据', 'Local data'],
   temp: ['临时数据', 'Temporary files'],
 }
 export const categoryName = (key: string) => names[key] ? t(...names[key]) : key
 const hues: Record<string, string> = {
   Codex: '#4288ed', 'Claude Code': '#e48252', AfterRun: '#13a690',
+  npm: '#d65c66', Cargo: '#a6694d', Go: '#06a6cb', pip: '#cc9d28', Xcode: '#5579c5', Chromium: '#6772d5',
   Cursor: '#8970d2', OpenCode: '#8394ac', 'Gemini CLI': '#ca6fac', Playwright: '#87ac48',
 }
 export const color = (key: string) => hues[key] ?? '#8190a5'

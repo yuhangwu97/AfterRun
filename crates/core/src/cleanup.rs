@@ -133,7 +133,7 @@ fn authorize<'a>(roots: &'a [scan::Root], item: &Candidate) -> Result<&'a scan::
     let path = Path::new(&item.path);
     let root = roots.iter().find(|root| {
         root.id == item.group_id
-            && matches!(root.kind.as_str(), "log" | "task")
+            && matches!(root.kind.as_str(), "log" | "task" | "dev" | "browser")
             && absolute(path)
             && path.starts_with(&root.path)
             && path != root.path
@@ -444,6 +444,14 @@ pub fn apply(
         "duplicate candidate"
     );
     let roots = scan::roots(home, data, items)?;
+    if scheduled {
+        for item in items {
+            ensure!(
+                matches!(authorize(&roots, item)?.kind.as_str(), "log" | "task"),
+                "Cache cleanup always requires manual review"
+            );
+        }
+    }
     let mut journal = Journal::open(data)?;
     let id = Uuid::new_v4().to_string();
     journal.begin(&id, items, scheduled, scan::capacity(home)?.0)?;

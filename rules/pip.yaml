@@ -1,0 +1,7 @@
+version: 1
+tool: pip
+# https://pip.pypa.io/en/stable/topics/caching/
+groups:
+  - { id: dev-pip-http,    base: dev-pip-http,    path: ., category: cache }
+  - { id: dev-pip-http-v2, base: dev-pip-http-v2, path: ., category: cache }
+  - { id: dev-pip-wheels,  base: dev-pip-wheels,  path: ., category: downloads }

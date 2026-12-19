@@ -1,5 +1,7 @@
 //! macOS shell. The webview cannot pass paths into cleanup or launch commands.
-use afterrun_core::{Engine, Monitor, Receipt, Scan, Settings, Snapshot, Task};
+use afterrun_core::{
+    advice, analyzer, resources, Engine, Monitor, Receipt, Scan, Settings, Snapshot, Task,
+};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -33,6 +35,45 @@ fn locked<T>(f: impl FnOnce(&mut Engine) -> anyhow::Result<T>) -> anyhow::Result
 #[tauri::command]
 async fn state() -> Reply<Snapshot> {
     worker(|| locked(|e| e.state())).await
+}
+
+#[tauri::command]
+async fn advice_preview(focus: String, endpoint: String, model: String) -> Reply<advice::Preview> {
+    worker(move || locked(|e| e.advice_preview(&focus)?.for_destination(endpoint, model))).await
+}
+
+#[tauri::command]
+async fn analyze_report(request: advice::Request) -> Reply<String> {
+    worker(move || {
+        let current = locked(|e| e.advice_preview(&request.focus))?;
+        advice::analyze(request, current)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn docker_report() -> Reply<resources::DockerReport> {
+    worker(resources::docker_report).await
+}
+
+#[tauri::command]
+async fn model_report() -> Reply<resources::ModelReport> {
+    worker(resources::model_report).await
+}
+
+#[tauri::command]
+async fn reveal_model(path: String) -> Reply<()> {
+    worker(move || resources::reveal_model(&path)).await
+}
+
+#[tauri::command]
+async fn analyze_disk(scope: String, min_mb: u64, duplicates: bool) -> Reply<analyzer::DiskReport> {
+    worker(move || analyzer::analyze_disk(&scope, min_mb, duplicates)).await
+}
+
+#[tauri::command]
+async fn reveal_analysis(path: String) -> Reply<()> {
+    worker(move || analyzer::reveal_analysis(&path)).await
 }
 
 #[tauri::command]
@@ -256,6 +297,13 @@ fn main() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            advice_preview,
+            analyze_report,
+            docker_report,
+            model_report,
+            reveal_model,
+            analyze_disk,
+            reveal_analysis,
             state,
             scan,
             configure,

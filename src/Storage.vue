@@ -1,20 +1,33 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
-import { ChevronRight, FolderOpen, LockKeyhole, Trash2, CircleAlert, ShieldCheck, Settings2 } from 'lucide-vue-next'
+import { ChevronRight, FolderOpen, LockKeyhole, Trash2, CircleAlert, ShieldCheck, Settings2, Sparkles } from 'lucide-vue-next'
 import { api, type Candidate } from './api'
 import { accept, announce, ask, pending, reveal, run, scan, snapshot } from './store'
 import { bytes, categoryName, color, shortPath, stamp, t, toolName } from './display'
 import Welcome from './Welcome.vue'
 
-const emit = defineEmits<{ history: []; settings: [] }>()
+const emit = defineEmits<{ history: []; settings: []; advice: [] }>()
+const lane = ref('all')
+const lanes = computed(() => [
+  ['all', t('全部','All')], ['ai', t('AI 工具','AI tools')], ['dev', t('开发缓存','Dev caches')],
+  ['browser', t('浏览器','Browsers')], ['task', t('任务','Tasks')],
+])
+const laneNote = computed(() => ({
+  dev: t('只可手动整理。请先结束构建，后续可能需要重新下载依赖或编译。','Manual only. Stop builds first. Dependencies may need downloading or recompiling.'),
+  browser: t('请先退出浏览器和自动化任务。只整理识别出的旧缓存，保留安装包、登录状态与配置。','Quit browsers and automation first. Only old cache entries qualify. Installations and profile data stay in place.'),
+  ai: t('会话、工作树和配置受保护。仅指定格式的旧诊断日志可以整理。','Only recognized old diagnostics qualify. Chats, worktrees and settings stay protected.'),
+  task: t('只检查已登记且过期的临时文件。可在任务临时区撤回标记。','Only approved, expired temporary files qualify. Reopen a task to protect it.'),
+}[lane.value]))
 const filter = ref('')
 const eligibleOnly = ref(false)
 const expanded = ref('')
 const limit = ref(50)
 const chosen = shallowRef(new Set<string>())
 const settings = computed(() => snapshot.value!.settings)
-const groups = computed(() => scan.value?.groups ?? [])
-const candidates = computed(() => scan.value?.candidates ?? [])
+const groups = computed(() => (scan.value?.groups ?? []).filter(g => lane.value === 'all'
+  || (lane.value === 'ai' ? ['log','readonly'].includes(g.kind) : g.kind === lane.value)))
+const groupIds = computed(() => new Set(groups.value.map(g => g.id)))
+const candidates = computed(() => (scan.value?.candidates ?? []).filter(f => groupIds.value.has(f.group_id)))
 const tools = computed(() => {
   const map = new Map<string, number>()
   for (const g of groups.value) map.set(g.tool, (map.get(g.tool) ?? 0) + g.bytes)
@@ -54,20 +67,22 @@ function expand(id: string) {
   limit.value = 50
   expanded.value = expanded.value === id ? '' : id
 }
-watch(() => scan.value?.id, () => { filter.value = ''; eligibleOnly.value = false })
-watch([filter, () => scan.value?.id], () => {
+watch([lane, () => scan.value?.id], () => { filter.value = ''; eligibleOnly.value = false })
+watch([lane, filter, () => scan.value?.id], () => {
   chosen.value = new Set()
   expanded.value = ''
 })
 async function cleanup() {
   const id = scan.value?.id
   const files = selected.value
+  const caches = files.some(file => groups.value.some(group => group.id === file.group_id && ['dev','browser'].includes(group.kind)))
   if (!id || !files.length || !await ask({
     title: t('移入废纸篓？', 'Move to Trash?'),
     description: t(
       '共 ' + files.length + ' 个文件，' + bytes(sum(files)) + '。移动后原路径不可用。废纸篓中的文件仍占用磁盘空间，清空后无法恢复。',
       files.length + ' file(s), ' + bytes(sum(files)) + '. Original paths will stop working. Files still use disk space in the Trash. Emptying it prevents recovery.'
-    ), confirm: t('移入废纸篓','Move to Trash'), files: files.map(f => f.path),
+    ) + (caches ? t('\n包含手动缓存。请先退出浏览器并结束构建。下次使用可能重新下载或编译。','\nIncludes caches. Quit browsers and stop builds first. Future runs may need to download or compile again.') : ''),
+    confirm: t('移入废纸篓','Move to Trash'), files: files.map(f => f.path),
   })) return
   if (await run('clean', async () => {
     const receipt = await api.clean(id, files.map(f => f.id))
@@ -81,6 +96,13 @@ async function cleanup() {
   <Welcome v-if="!scan"/>
   <template v-else>
     <div class="scroll">
+      <div class="lanes inline">
+        <div class="segments">
+          <button v-for="[key,label] in lanes" :key="key" :aria-pressed="lane === key" @click="lane = key">{{ label }}</button>
+        </div>
+        <button class="link end" @click="emit('advice')"><Sparkles/>{{ t('智能分析','AI insights') }}</button>
+      </div>
+      <p v-if="laneNote" class="note">{{ laneNote }}</p>
       <div class="metrics">
         <div><small>{{ t('工具占用', 'Tracked storage') }}</small><strong>{{ bytes(total) }}</strong></div>
         <div class="candidate"><small>{{ t('可整理', 'Eligible') }}</small><strong>{{ bytes(sum(candidates)) }}</strong></div>
@@ -89,6 +111,9 @@ async function cleanup() {
       <div class="distribution" aria-hidden="true">
         <span v-for="v in tools.filter(item => item.size)" :key="v.name" :style="{ background: color(v.name), flexGrow: v.size, opacity: !filter || filter === v.name ? 1 : .32 }"/>
       </div>
+      <p v-if="scan.manual_truncated && ['all','dev','browser'].includes(lane)" class="caption">
+        {{ t('本批只展示部分可整理缓存，容量按当前批次计算。整理后重新扫描可查看下一批。','Only part of the eligible cache is shown. Eligible size covers this batch. Rescan after cleanup for more.') }}
+      </p>
       <div v-if="tools.length" class="legend">
         <button v-for="v in tools" :key="v.name" class="link" :aria-pressed="filter === v.name" @click="filter = filter === v.name ? '' : v.name">
           <i class="dot" :style="{background: color(v.name)}"/>{{ toolName(v.name) }}<small>{{ bytes(v.size) }}</small>
@@ -154,7 +179,9 @@ async function cleanup() {
       <div v-else class="empty panel">
         <ShieldCheck :size="28"/>
         <h2>{{ eligibleOnly ? t('暂无可整理文件', 'No eligible files') : t('没有发现受支持的目录', 'No supported folders found') }}</h2>
-        <p>{{ t('未满足规则的文件会保留在原处。', 'Files outside the current rules stay where they are.') }}</p>
+        <p v-if="lane === 'dev'">{{ t('识别 npm、Cargo、Go、pip 与 Xcode 的默认缓存。','Looks for the default npm, Cargo, Go, pip and Xcode caches.') }}</p>
+        <p v-else-if="lane === 'browser'">{{ t('识别 Chromium 和 Playwright 的已知本机缓存目录。','Looks for known Chromium and Playwright caches.') }}</p>
+        <p v-else>{{ t('未满足规则的文件会保留在原处。', 'Files outside the current rules stay where they are.') }}</p>
       </div>
     </div>
     <footer class="action-bar">
@@ -170,6 +197,8 @@ async function cleanup() {
 </template>
 
 <style scoped>
+.lanes { flex-wrap: wrap; margin-bottom: 18px }
+.note { margin: -6px 0 14px; font-size: 12px }
 .metrics { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 16px }
 .metrics strong { display: block; margin-top: 2px; font-size: clamp(22px,2.65vw,36px); letter-spacing: -.04em; white-space: nowrap }
 .candidate strong { color: var(--green) }

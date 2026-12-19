@@ -81,6 +81,10 @@ impl Engine {
     pub fn settings(&self) -> Result<Settings> {
         self.store.settings()
     }
+    pub fn advice_preview(&self, focus: &str) -> Result<crate::advice::Preview> {
+        let latest = self.store.latest()?.context("请先扫描 · Scan first")?;
+        crate::advice::preview(&latest, &self.store.points()?, &self.settings()?, focus)
+    }
     pub fn state(&self) -> Result<Snapshot> {
         Ok(Snapshot {
             home: self.home.to_string_lossy().into_owned(),
@@ -114,6 +118,8 @@ impl Engine {
         );
         let changed = prev.retention_days != cfg.retention_days
             || prev.logs != cfg.logs
+            || prev.dev_cache != cfg.dev_cache
+            || prev.browser_cache != cfg.browser_cache
             || prev.scratch != cfg.scratch;
         let replacement = if changed && self.store.latest()?.is_some() {
             Some(scan::scan(&self.home, &self.data, cfg)?)
@@ -222,7 +228,20 @@ impl Engine {
         self.store.begin_attempt()?;
         let scan = self.scan()?;
         let ids = if cfg.automatic && scan.warnings.is_empty() {
-            cleanup::automatic_selection(&self.data, &scan.candidates)?
+            // Adding a new manual cleaner must never widen an existing schedule.
+            let automated: HashSet<_> = scan
+                .groups
+                .iter()
+                .filter(|g| matches!(g.kind.as_str(), "log" | "task"))
+                .map(|g| g.id.as_str())
+                .collect();
+            let eligible: Vec<_> = scan
+                .candidates
+                .iter()
+                .filter(|file| automated.contains(file.group_id.as_str()))
+                .cloned()
+                .collect();
+            cleanup::automatic_selection(&self.data, &eligible)?
         } else {
             Vec::new()
         };

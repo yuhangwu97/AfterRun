@@ -93,6 +93,17 @@ async function save() {
             <input type="checkbox" v-model="draft.scratch"/>
           </label>
         </div>
+        <div class="section-title"><h2>{{ t('缓存预览', 'Cache previews') }}</h2><small>{{ t('仅手动整理，不随计划移动', 'Manual review only') }}</small></div>
+        <div class="panel">
+          <label class="row">
+            <span class="item-text">{{ t('开发缓存', 'Developer caches') }}<small>{{ t('下次构建可能需要重新下载或编译。','Future builds may download or compile packages again.') }}</small></span>
+            <input type="checkbox" v-model="draft.dev_cache"/>
+          </label>
+          <label class="row">
+            <span class="item-text">{{ t('浏览器缓存', 'Browser caches') }}<small>{{ t('仅限识别出的缓存，保留安装包和浏览器配置。','Recognized cache files only. Keep browser installations and profiles.') }}</small></span>
+            <input type="checkbox" v-model="draft.browser_cache"/>
+          </label>
+        </div>
         <div class="section-title"><h2>{{ t('空间提醒', 'Storage alerts') }}</h2><small>{{ t('设为 0 关闭阈值', 'Set to 0 to disable a limit') }}</small></div>
         <div class="panel">
           <label class="row"><span class="grow">{{ t('磁盘可用空间低于', 'Free space below') }}</span><input type="number" min="0" max="100000" v-model.number="draft.low_space_gb" required/>GB</label>

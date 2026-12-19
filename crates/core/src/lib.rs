@@ -1,10 +1,13 @@
-//! Shared, local-only model and operations for the AfterRun desktop and CLI.
+//! Shared inventory, cleanup and opt-in advisory APIs for desktop and CLI.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod advice;
+pub mod analyzer;
 pub mod cleanup;
 mod engine;
 pub mod monitor;
+pub mod resources;
 pub mod scan;
 pub mod storage;
 pub mod tasks;
@@ -18,6 +21,8 @@ pub struct Settings {
     pub retention_days: u32,
     pub logs: bool,
     pub scratch: bool,
+    pub dev_cache: bool,
+    pub browser_cache: bool,
     pub cadence: String,
     pub automatic: bool,
     pub low_space_gb: u32,
@@ -34,6 +39,8 @@ impl Default for Settings {
             retention_days: 14,
             logs: true,
             scratch: true,
+            dev_cache: true,
+            browser_cache: true,
             cadence: "manual".into(),
             automatic: false,
             low_space_gb: 20,
@@ -52,6 +59,8 @@ pub struct Scan {
     pub groups: Vec<Group>,
     pub candidates: Vec<Candidate>,
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub manual_truncated: bool,
     pub free: u64,
     pub total: u64,
 }
