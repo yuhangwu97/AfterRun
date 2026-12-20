@@ -2,6 +2,13 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.9.0 · Usage profile and Apple Silicon preview
+
+- On a disposable home directory, the packaged CLI counted one Codex rollout, one Antigravity conversation database and one Claude Code primary session. The archived copy, compressed copy, database sidecar and nested subagent file did not add to the counts. Local dates and hours matched the sample metadata.
+- Opened the installed desktop app against that isolated profile. The seven-day view showed two files and the 30-day view showed three. Selecting Codex narrowed the chart to one day. Clearing the filter restored the three-day distribution.
+- Started the installed app against the regular local profile during a separate CLI archive. It showed a background operation message instead of the operating system's lock error. No write was retried.
+- Checked Rust formatting, release Clippy with warnings denied, Vue types, production packaging, checksums, the mounted image and ad-hoc signatures. The installed executable matched the arm64 DMG. The English download page at 1280 pixels and Chinese page at 390 pixels showed the architecture, Apple notarization notice and release links.
+
 ## 0.8.1 · Large archive batches
 
 - Opened a disposable profile containing 2,003 synthetic transcript chunks with the packaged CLI. The first and second batches contained 2,000 and 3 files. A trial pairing the first batch with the second batch's stamp was refused. Only the second batch was compressed. Expanding those three files restored their allocation and left no pending exchange or expansion candidates.

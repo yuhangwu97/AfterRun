@@ -127,3 +127,6 @@ footer .brand{font-size:17px;margin-right:auto;color:#102340}
   .actions a{font-size:13px;padding:0 11px}
 }
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*{transition:none!important}}
+
+.release-note{display:inline-block;margin-top:13px;font-size:13px;color:var(--muted,#506078);text-wrap:balance}
+.release-note:hover{text-decoration:underline}
