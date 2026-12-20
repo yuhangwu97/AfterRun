@@ -2,6 +2,21 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.7.0 · Smart archive, daily report and menu bar
+
+The arm64 DMG mounted read-only. Both the app and its copy passed deep strict ad-hoc signature checks. The CLI extracted from the package matched the executable used for local checks, SHA-256 `60b653efd071f31bb450a05ddd4f2be37eacc275f1c8f980ea62c7b03bfb8cf7`. The packaged app exited cleanly in headless due-only mode with a disposable manual profile. Rust formatting, release Clippy with warnings denied, Vue type checking, the Vite production build and the package checksums passed.
+
+| Manual check | Result |
+| --- | --- |
+| Try all four categories in a disposable profile | Four 12 MiB synthetic inputs were measured on private copies. A separate transcript stayed outside the plan. |
+| Keep a sample step output open in another process | The operation skipped it. Adding a directory protection marker invalidated an existing preview. |
+| Compress one 192 MiB repeated-text fixture on a dedicated APFS volume | Allocation fell from 201,326,592 to 1,753,088 bytes. The app and the volume's free block count both showed 199,573,504 bytes gained. This deliberately compressible sample does not predict savings on other files. |
+| Read and expand the file through a fresh CLI process | The SHA-256, modification time and a custom extended attribute matched the original. The restored file used 201,326,592 bytes. |
+| Compare ordinary and shared storage | With clones or concurrent writes, free space could move differently from allocated file size. Both numbers are shown separately. |
+| Review categories with a local Qwen2.5 0.5B model | An answer echoing sizes was rejected. Short category letters produced a complete ranking. No file details were included, and the model could not initiate compression. |
+| Record and reopen the daily report | A synthetic instruction and an MCP declaration remained counted after restart. Compression and expansion totals were reported separately. Trial work contributed neither. |
+| Read the Chinese product page | Desktop and mobile layouts were inspected at 1280 and 390 pixels. The archive and daily report help sections opened. |
+
 ## 0.6.0 · Storage breakdown
 
 On Apple Silicon, the 0.6.0 DMG mounted read-only. Both the application and its copy passed deep strict ad-hoc signature checks. The CLI from the archive matched the built executable, SHA-256 `4ffb07cc025764a39e73e9cc33b50b7179b21f0738f4140b8ac5947ad67a37d5`. Archive checksums, Rust formatting, release Clippy with warnings denied, Vue type checking, Vite bundling and native linking passed.
