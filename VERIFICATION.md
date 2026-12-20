@@ -2,6 +2,13 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.10.1 · Compact navigation
+
+- Opened all six sidebar sections and used ⌘K with the English search term `profile` in the Chinese interface. At 830 × 600, the AI workspace displayed all five tabs. Switched between the profile and daily report and checked that the local storage hint fit on one line.
+- Checked the six actions in the macOS menu bar with no pending alerts. Selecting Disk changes opened the saved report in the Disk space section.
+- With the scan writer lock held in a disposable profile, the packaged CLI could still read the previously completed report. The installed app also displayed the saved startup disk scan.
+- Rust formatting, release Clippy with warnings denied, Vue type checking and packaging passed. Verified the arm64 checksums, DMG integrity and ad-hoc signatures, and compared the installed bundle with the mounted image.
+
 ## 0.10.0 · Disk changes, project costs and session review
 
 - Compared two manual startup disk scans on Apple Silicon. Checked sample coverage, matched file changes against writable handles, and compared process write intervals with free-space readings. The packaged CLI read back the saved report unchanged. The installed app opened the result, displayed both detail tabs and preserved the previous report after cancelling a new scan.

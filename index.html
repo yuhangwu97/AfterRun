@@ -27,14 +27,14 @@
     </nav>
     <main>
       <section class="hero wrap">
-        <a class="release" href="https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.0"><i></i><span data-zh="0.10.0 预览版 · 磁盘增长归因">Preview 0.10.0 · Disk changes</span> <span aria-hidden="true">›</span></a>
+        <a class="release" href="https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.1"><i></i><span data-zh="0.10.1 预览版 · 侧栏精简为 6 项">Preview 0.10.1 · Six sidebar sections</span> <span aria-hidden="true">›</span></a>
         <h1><span data-zh="代码写完了，">Keep the code.</span> <em data-zh="该收工了。">Clear the clutter.</em></h1>
-        <p data-zh="刚清理过，空间怎么又少了？对比两次启动盘扫描，找到增长的项目和文件。按项目看 AI 用量，给旧会话做标记，试压后再决定是否归档。">Where did the space go? Compare two startup disk scans to find growing projects and files. Review AI usage by project, flag old sessions and try compression before archiving.</p>
+        <p data-zh="对比两次扫描，找出增长的项目和文件。按项目看 AI 用量，试压旧会话再决定是否归档。按 ⌘K 可直达全部 18 个页面。">Compare two scans to find growing projects and files. Check AI costs by project and try compression before archiving. Press ⌘K to jump to any of the 18 pages.</p>
         <div class="actions">
-          <a class="primary" href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.0/AfterRun-0.10.0-macOS-arm64.dmg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.2 12.4a5.4 5.4 0 0 0 3.1 4.9c-.5 1.4-2.5 5.5-4.9 5.5-1.3 0-2-.8-3.6-.8-1.5 0-2.3.8-3.6.8-2.3 0-5.8-5.3-5.8-10.1 0-3.8 2.3-6.3 5.5-6.3 1.4 0 2.8.9 3.7.9 1 0 2.4-1.1 4.2-1 1 0 3.2.2 4.5 2.2-1.6 1-3.1 2.1-3.1 3.9ZM15 4.6c-.8.9-2 1.5-3.2 1.4a5.3 5.3 0 0 1 1.3-3.7A5.5 5.5 0 0 1 16.5.6c.1 1.6-.6 3.1-1.5 4Z"/></svg><span data-zh="下载 DMG">Download DMG</span></a>
+          <a class="primary" href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.1/AfterRun-0.10.1-macOS-arm64.dmg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.2 12.4a5.4 5.4 0 0 0 3.1 4.9c-.5 1.4-2.5 5.5-4.9 5.5-1.3 0-2-.8-3.6-.8-1.5 0-2.3.8-3.6.8-2.3 0-5.8-5.3-5.8-10.1 0-3.8 2.3-6.3 5.5-6.3 1.4 0 2.8.9 3.7.9 1 0 2.4-1.1 4.2-1 1 0 3.2.2 4.5 2.2-1.6 1-3.1 2.1-3.1 3.9ZM15 4.6c-.8.9-2 1.5-3.2 1.4a5.3 5.3 0 0 1 1.3-3.7A5.5 5.5 0 0 1 16.5.6c.1 1.6-.6 3.1-1.5 4Z"/></svg><span data-zh="下载 DMG">Download DMG</span></a>
           <a class="secondary" href="#tour"><span data-zh="看看怎么用">Explore the app</span> <span aria-hidden="true">↓</span></a>
         </div>
-        <a class="release-note" href="https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.0" data-zh="Apple Silicon · macOS 13+ · 未经 Apple 公证 · 校验与说明 ↗">Apple Silicon · macOS 13+ · Not notarized · Checksums &amp; notes ↗</a>
+        <a class="release-note" href="https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.1" data-zh="Apple Silicon · macOS 13+ · 未经 Apple 公证 · 校验与说明 ↗">Apple Silicon · macOS 13+ · Not notarized · Checksums &amp; notes ↗</a>
       </section>
       <section class="tour" id="tour">
         <div class="gallery">
@@ -50,7 +50,7 @@
           </a>
         </div>
         <div class="explain wrap" aria-live="polite">
-          <small data-zh="实机界面 · 隔离样本数据">Mac app · Sample data</small>
+          <small data-zh="早期预览版 · 隔离样本数据">Earlier preview · Sample data</small>
           <h2 id="question">What can I safely review?</h2>
           <p id="caption">Some of the largest folders hold your conversations. AfterRun separates those from old logs and eligible cache files, with nothing preselected.</p>
         </div>
@@ -79,14 +79,15 @@
           <a class="more" href="https://github.com/yuhangwu97/AfterRun/blob/main/SECURITY.md" data-zh="了解安全边界 ↗">Read the safety guide ↗</a>
         </div>
         <div class="faq">
-          <details open><summary data-zh="能查到谁在写磁盘吗？">Can I see who is writing to disk?</summary><p data-zh="从菜单栏打开磁盘增长归因。第一次扫描建立基线，下次扫描可比较项目和文件的占用。进程写入量只统计本次扫描期间，文件旁的可写进程供排查。">Open Disk changes from the menu bar. The first scan creates a baseline. The next compares projects and files. Process writes cover the scan interval. Writable handles are clues to investigate.</p></details>
-          <details><summary data-zh="如何按项目查看 AI 成本？">How do I track project costs?</summary><p data-zh="导入项目汇总，或单次确认读取本机 Codex 和 Claude Code 的会话用量。两种来源分开显示。单价不全时会标出未计价部分。">Import project totals or approve a one-time local read of Codex and Claude Code usage. Sources stay separate and unpriced usage is shown explicitly.</p></details>
+          <details open><summary data-zh="原来的页面去哪了？">Where did the pages move?</summary><p data-zh="侧栏按磁盘空间、清理与归档、AI 工作区、用量与成本、开发资源、定期与偏好分组。日报、使用画像和会话管理都在「AI 工作区」。按 ⌘K 搜索可直接打开。">Choose Disk space, Cleanup, AI workspace, Usage &amp; costs, Dev resources or Settings. AI workspace includes the daily report, usage profile and session review. Press ⌘K to search across all pages.</p></details>
+          <details><summary data-zh="能查到谁在写磁盘吗？">Can I see who is writing to disk?</summary><p data-zh="从菜单栏打开磁盘增长归因。第一次扫描建立基线，下次扫描可比较项目和文件的占用。进程写入量只统计本次扫描期间，文件旁的可写进程供排查。">Open Disk changes from the menu bar. The first scan creates a baseline. The next compares projects and files. Process writes cover the scan interval. Writable handles are clues to investigate.</p></details>
+          <details><summary data-zh="如何按项目查看 AI 成本？">How do I track project costs?</summary><p data-zh="打开「用量与成本 → 项目成本」。导入项目汇总，或单次确认读取本机 Codex 和 Claude Code 的会话用量。两种来源分开显示。单价不全时会标出未计价部分。">Open Usage &amp; costs → Project costs. Import project totals or approve a one-time local read of Codex and Claude Code usage. Sources stay separate and unpriced usage is shown explicitly.</p></details>
           <details><summary data-zh="使用画像会看我的聊天内容吗？">Does Usage profile read my chats?</summary><p data-zh="画像只统计 Codex、Antigravity 和 Claude Code 主会话文件的最后修改时间，按本地日期和小时汇总。每个文件计一次，后台写入也会计入。可切换近 7 天和 30 天查看，数据保存在本机。">Usage profile groups primary Codex, Antigravity and Claude Code session files by the date and hour of their last update. It reads no chat text. The 7-day and 30-day charts include background writes and stay on your Mac.</p></details>
           <details open><summary data-zh="保留旧记录，能省多少空间？">How much space could I save?</summary><p data-zh="空间诊断会区分需要保留的数据库和可核对的历史记录。可按任务试压闲置满 7 天的 Antigravity 文字记录，在日报里追踪 7 天和 30 天的净变化。试压只测副本。另行确认压缩后，对照文件实际减少的占用和整盘可用空间变化。">Space diagnosis distinguishes databases from old task records. Try selected Antigravity transcripts after seven idle days and track 7- or 30-day savings. The trial changes no originals. Confirm compression separately, then compare the reduction in file allocation with the change in free disk space.</p><a class="more" href="https://github.com/yuhangwu97/AfterRun/blob/main/docs/ARCHIVE.md" data-zh="查看压缩和还原条件 ↗">Check compression and expansion rules ↗</a></details>
-          <details><summary data-zh="菜单栏和日报可以看什么？">What’s in the menu bar and daily report?</summary><p data-zh="菜单栏显示上次扫描的占用和可用空间、任务数量及提醒。打开 AI 开发日报，比较磁盘变化、任务记录和模型费用。手动保存体检计数后，还能比较记忆文件和 MCP 配置数量。">Check the last scan, free space, tasks and alerts from the menu bar. Open the daily report for storage changes, task events and model costs. Save checkup counts to compare memory files and MCP declarations over time.</p></details>
+          <details><summary data-zh="菜单栏保留了哪些操作？">What’s in the menu bar?</summary><p data-zh="打开收工、立即扫描、磁盘增长归因、智能归档、定期与偏好和退出收工。出现告警时，菜单栏会集中显示。">Open AfterRun, Scan now, Disk changes, Smart archive, Settings and Quit AfterRun. Alerts appear together when needed.</p></details>
           <details><summary data-zh="哪些内容会送给 AI？">What can the model see?</summary><p data-zh="AI 复核可选，每次先预览再确认。7 天诊断只发送固定指令、分类名、容量和本批候选数。助手体检仅分享统计和固定提示。模型不能选择文件、执行压缩或修改配置。">AI review is optional. Preview and confirm each request. Seven-day review sends fixed instructions, category names, byte totals and batch counts. Agent checkup shares aggregate counts and a fixed prompt. The model cannot select files, compress them or change settings.</p></details>
           <details><summary data-zh="定期任务会自动删除文件吗？">What can a schedule move?</summary><p data-zh="默认关闭自动整理。单独开启后，仅处理符合保留期的特定旧日志和明确标记可丢弃的任务临时文件。开发和浏览器缓存仍须手动选择。">Automatic moves are off by default. If enabled, only eligible old diagnostics and explicitly disposable task files qualify after the retention period. Developer and browser caches require manual selection.</p></details>
-          <details><summary data-zh="还能找回整理过的文件吗？">Can I undo a cleanup?</summary><p data-zh="清空废纸篓前，可从整理记录尝试逐项或整批恢复。目标重名时不会覆盖。移动到废纸篓仍占空间。Docker 镜像回收为独立的永久操作，须二次确认。">Try restoring one file or a whole batch from History before emptying Trash. Existing destinations stay untouched. Files in Trash still occupy space. Docker image removal is a separate, permanent action with two confirmations.</p></details>
+          <details><summary data-zh="还能找回整理过的文件吗？">Can I undo a cleanup?</summary><p data-zh="清空废纸篓前，可从「清理与归档 → 整理记录」尝试逐项或整批恢复。目标重名时不会覆盖。移动到废纸篓仍占空间。Docker 镜像回收为独立的永久操作，须二次确认。">Try restoring one file or a whole batch from Cleanup → History before emptying Trash. Existing destinations stay untouched. Files in Trash still occupy space. Docker image removal is a separate, permanent action with two confirmations.</p></details>
           <details><summary data-zh="支持哪些编程助手？">Which agents are covered?</summary><p data-zh="内置 33 个目录预设，支持添加自定义只读目录。MCP 检查覆盖 14 种工具。各工具支持的记忆位置和整理范围不同。">Explore 33 storage presets or add read-only folders. MCP checks cover 14 clients. Memory locations and cleanup eligibility vary by tool.</p><a class="more" href="https://github.com/yuhangwu97/AfterRun/blob/main/docs/HARNESSES.md" data-zh="查看工具列表 ↗">Browse the catalog ↗</a></details>
         </div>
       </section>
@@ -94,7 +95,7 @@
         <div class="wrap">
           <img src="site/icon.png" alt="" width="74" height="74" loading="lazy">
           <h2 data-zh="在自己的 Mac 上构建">Build on your Mac</h2>
-          <p data-zh="0.10.0 开源预览版。需要 macOS 13 及以上、Xcode 命令行工具、Rust、Cargo、Node.js 22.12+ 和 Corepack。">Open-source preview 0.10.0. You'll need macOS 13+, Xcode Command Line Tools, Rust, Cargo, Node.js 22.12+ and Corepack.</p>
+          <p data-zh="0.10.1 开源预览版。需要 macOS 13 及以上、Xcode 命令行工具、Rust、Cargo、Node.js 22.12+ 和 Corepack。">Open-source preview 0.10.1. You'll need macOS 13+, Xcode Command Line Tools, Rust, Cargo, Node.js 22.12+ and Corepack.</p>
           <div class="commands">
             <button id="copy" data-zh="复制命令">Copy commands</button>
             <pre><code id="build">git clone https://github.com/yuhangwu97/AfterRun.git
