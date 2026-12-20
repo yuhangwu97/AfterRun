@@ -255,6 +255,7 @@ impl Rows {
         menu.text("scan", t("立即扫描", "Scan now"))
             .separator()
             .text("daily", t("AI 开发日报", "AI daily report"))
+            .text("profile", t("使用画像", "Usage profile"))
             .text("diagnosis", t("空间诊断", "Space diagnosis"))
             .text(
                 "archive",
@@ -308,6 +309,7 @@ pub(super) fn install(app: &AppHandle, cfg: &Settings) -> tauri::Result<()> {
                 "daily" => 11,
                 "archive" => 12,
                 "diagnosis" => 13,
+                "profile" => 14,
                 _ => return,
             };
             show(app);

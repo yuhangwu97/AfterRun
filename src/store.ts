@@ -15,6 +15,8 @@ export const lastAdvice = shallowRef<{scanId?: string; at: number; model: string
 let timeout = 0
 let revision = 0
 export const syncFailed = ref(false)
+export const externalBusy = ref(false)
+const busyReply = (cause: unknown) => String(cause).startsWith('AFTER_RUN_BUSY ·')
 
 export function announce(message: string) {
   notice.value = message
@@ -22,6 +24,7 @@ export function announce(message: string) {
   timeout = window.setTimeout(() => { notice.value = '' }, 5000)
 }
 export function accept(next: Snapshot) {
+  externalBusy.value = false
   syncFailed.value = false
   setHome(next.home)
   snapshot.value = next
@@ -60,6 +63,11 @@ export async function run(kind: string, operation: () => Promise<void>) {
     await operation()
     return true
   } catch (e) {
+    if (busyReply(e)) {
+      // Retry the snapshot only. An attempted write must never be replayed.
+      externalBusy.value = true
+      return false
+    }
     error.value = String(e)
     return false
   } finally {
@@ -101,13 +109,18 @@ export function useSnapshotSync() {
     try {
       const next = await api.state()
       if (!disposed && !requested && started === revision && !blocked()) accept(next)
-    } catch {
-      // CLI writes may hold the cross-process lock briefly.
+    } catch (cause) {
       if (!disposed && started === revision && !requested) {
-        if (retries < 2) {
+        if (busyReply(cause)) {
+          externalBusy.value = true
+        } else if (retries < 2) {
           requested = true
           delay = ++retries * 800
-        } else syncFailed.value = true
+        } else {
+          externalBusy.value = false
+          syncFailed.value = true
+          if (!snapshot.value) error.value = String(cause)
+        }
       }
     } finally {
       reading = false
@@ -133,7 +146,7 @@ export function useSnapshotSync() {
       const due = (snapshot.value?.next_run ?? 0) * 1000
       const checkDue = due > 0 && now >= due && !document.hidden && now - dueCheckedAt >= 60_000
       if (checkDue) dueCheckedAt = now
-      if (now - previous > 45_000 || checkDue) foreground()
+      if (externalBusy.value || now - previous > 45_000 || checkDue) foreground()
       previous = now
     }, 20_000)
   })

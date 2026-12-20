@@ -28,7 +28,7 @@ export interface SchedulePreview {
   protected: number; warnings: string[]; skipped_restored: number; manual_bytes: number
 }
 export interface Candidate { id: string; group_id: string; path: string; bytes: number; modified: number }
-export interface Usage { kind: string; bytes: number; files: number; older_bytes: number; largest: number; modified: number }
+export interface Usage { kind: string; bytes: number; files: number; older_bytes: number; largest: number; modified: number; session_activity?: Record<string, number[]> }
 export interface UsageFiles { files: {id: string; name: string; bytes: number; modified: number}[]; truncated: boolean; skipped: number }
 export interface Group { id: string; tool: string; category: string; path: string; kind: 'readonly'|'log'|'task'|'dev'|'browser'; files: number; bytes: number; eligible: number; usage?: Usage[] }
 export interface Scan { id: string; at: number; groups: Group[]; candidates: Candidate[]; warnings: string[]; manual_truncated: boolean; free: number; total: number }

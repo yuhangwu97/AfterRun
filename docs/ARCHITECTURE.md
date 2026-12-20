@@ -1,4 +1,10 @@
-# AfterRun 0.8.1 · Architecture review / 架构复核
+# AfterRun 0.9.0 · Architecture review / 架构复核
+
+### Usage profile / 使用画像
+
+The file inventory supplies modification times to `usage::record`. For recognized primary session files, the latest scan stores a maximum of 30 local dates with 24 hourly counts per source. Older scans omit this field. An empty map means a supported source was observed without a recent matching file. The desktop filters this snapshot, then reads the existing digest to show the latest saved checkup and the selected period's archive savings. No new scheduler, model request, or cleanup permission is involved.
+
+画像只统计 Codex 的标准会话文件、Antigravity 的会话主库和 Claude Code 项目下的主会话文件。每个文件按最后修改时间计一次。最近一次扫描按本地日期和小时保存 30 个自然日的计数，不记录会话标识或正文。旧扫描需要刷新。工具筛选只改变日期和小时分布，归档回执与助手体检单独汇总。
 
 **What does a finished coding task leave behind?** The storage report measures what grew, Agent checkup flags configuration that needs attention, and a task manifest records which temporary files belong to a run. A forecast, a model response or an unreferenced resource cannot authorize cleanup.
 

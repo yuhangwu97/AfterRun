@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { Archive, CalendarDays, ChartPie } from 'lucide-vue-next'
+import { Archive, CalendarDays, ChartPie, UserRound } from 'lucide-vue-next'
+import UsageProfile from './UsageProfile.vue'
 import SpaceDiagnosis from './SpaceDiagnosis.vue'
 import DailyDigest from './DailyDigest.vue'
 import ArchiveView from './ArchiveView.vue'
@@ -11,7 +12,7 @@ import {
   RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles, Wallet,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { announce, ask, dirty, error, notice, pending, question, refresh, rescan, scan, scanSeconds, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
+import { announce, ask, dirty, error, externalBusy, notice, pending, question, refresh, rescan, scan, scanSeconds, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
 import { stamp, t } from './display'
 import Storage from './Storage.vue'
 import Trends from './Trends.vue'
@@ -60,6 +61,8 @@ const routes = [
     keywords: '压缩 解压 释放空间 还原 保留日志 antigravity codex archive compress reclaim space restore' },
   { zh: '空间诊断', en: 'Space diagnosis', icon: ChartPie, component: SpaceDiagnosis,
     keywords: '深度诊断 分析 占用 数据库 文件 风险 归档 冷数据 antigravity codex cold history diagnosis' },
+  { zh: '使用画像', en: 'Usage profile', icon: UserRound, component: UsageProfile,
+    keywords: '用户画像 开发者画像 编程习惯 会话 更新 时段 工具分布 codex antigravity claude profile activity sessions habits' },
 ]
 const pages = computed(() => routes.map((item, index) => ({
   ...item, index, title: t(item.zh, item.en),
@@ -67,7 +70,7 @@ const pages = computed(() => routes.map((item, index) => ({
 })))
 const sections = computed(() => [
   { name: t('空间与资源', 'Storage & resources'), ids: [0, 13, 12, 1, 2, 3, 4] },
-  { name: t('AI 工作区', 'AI workspace'), ids: [11, 10, 5, 9] },
+  { name: t('AI 工作区', 'AI workspace'), ids: [14, 11, 10, 5, 9] },
   { name: t('管理', 'Manage'), ids: [6, 7, 8] },
 ].map(section => ({ name: section.name, items: section.ids.map(id => pages.value[id]!) })))
 const destinations = computed(() => sections.value.flatMap(section => section.items))
@@ -107,7 +110,7 @@ function trayBlocked() {
 }
 function openFromTray(index: number) {
   if (!Number.isInteger(index) || !routes[index] || trayBlocked()) return
-  if (index === page.value && (index === 11 || index === 12)) {
+  if (index === page.value && [11, 12, 14].includes(index)) {
     refreshKey.value++
     return
   }
@@ -130,7 +133,7 @@ function onKey(event: KeyboardEvent) {
     void navigate(event.key === ',' ? 8 : event.key === '0' ? 9 : Number(event.key) - 1)
   } else if (event.key === 'r') {
     event.preventDefault()
-    if (!switching.value && (page.value <= 1 || page.value === 5) && snapshot.value) void rescan()
+    if (!switching.value && [0, 1, 5, 14].includes(page.value) && snapshot.value) void rescan()
   }
 }
 const listeners: Array<() => void> = []
@@ -208,10 +211,10 @@ onUnmounted(() => {
     <main>
       <header data-tauri-drag-region>
         <h1>{{ current.title }}</h1>
-        <div class="actions" v-if="(page <= 1 || page === 5) && snapshot">
+        <div class="actions" v-if="[0, 1, 5, 14].includes(page) && snapshot">
           <small v-if="pending==='scan' && scanSeconds">{{ t('正在统计文件大小 · ', 'Measuring files · ') }}{{ scanSeconds }}{{ t(' 秒',' s') }}</small>
           <small v-else-if="scan">{{ t('上次扫描 ', 'Last scan ') }}{{ stamp(scan.at, true) }}</small>
-          <button v-if="scan || page === 1" :disabled="!!pending" @click="rescan" title="⌘R">
+          <button v-if="scan || page === 1 || page === 14" :disabled="!!pending" @click="rescan" title="⌘R">
             <LoaderCircle v-if="pending === 'scan'" class="spin" /><RotateCw v-else-if="scan"/><ScanLine v-else/>
             {{ pending === 'scan' ? t('扫描中', 'Scanning') : scan ? t('重新扫描','Rescan') : t('开始扫描','Scan') }}
           </button>
@@ -221,21 +224,30 @@ onUnmounted(() => {
         <CircleAlert :size="17"/><span>{{ error }}</span>
         <button class="icon" :aria-label="t('关闭','Dismiss')" @click="error = ''"><X/></button>
       </div>
-      <div v-if="syncFailed && snapshot" class="banner warning" role="status">
+      <div v-if="externalBusy && snapshot" class="banner warning" role="status">
+        <LoaderCircle class="spin" :size="17"/><span>{{ t('后台处理中，当前显示上次记录。完成后会自动刷新。','Another operation is running. Showing the last snapshot until it finishes.') }}</span>
+        <button :disabled="!!pending" @click="syncSnapshot">{{ t('刷新状态','Refresh status') }}</button>
+      </div>
+      <div v-else-if="syncFailed && snapshot" class="banner warning" role="status">
         <CircleAlert :size="17"/><span>{{ t('未能更新本机记录，当前显示上次读取的内容。','Showing the previous snapshot. Local records could not be updated.') }}</span>
         <button :disabled="!!pending" @click="syncSnapshot">{{ t('重新读取','Retry') }}</button>
       </div>
-      <div v-if="snapshot?.unfinished_schedule && !error && !syncFailed" class="banner warning" role="status">
+      <div v-if="snapshot?.unfinished_schedule && !error && !syncFailed && !externalBusy" class="banner warning" role="status">
         <CircleAlert :size="17"/><span>{{ stamp(snapshot.unfinished_schedule) }} · {{ t('计划未正常完成，请先核对整理记录。', 'Scheduled run interrupted. Review History before retrying.') }}</span>
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive, startWithDiagnosis } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : page === 11 || page === 12 ? { refreshKey } : {}"
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive, startWithDiagnosis } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : [11, 12, 14].includes(page) ? { refreshKey } : {}"
         @navigate="navigate($event)" @imports="navigate(9,'imports')" @archive="navigate(12)" @archive-advice="navigate(5,'archive')"
         @usage="navigate(0, '', $event)"
         @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5, page === 13 ? 'diagnosis' : '')" @diagnosis="navigate(13)"
         @checkup-advice="navigate(5, 'checkup')" @checkup="navigate(10)" @storage="navigate(0)"
         @review-tool="navigate(0, $event)" @analyzer="navigate(3)" @costs="navigate(9)" />
+      <div v-else-if="externalBusy" class="empty" role="status">
+        <LoaderCircle class="spin" :size="26"/><h2>{{ t('收工正在后台处理任务','AfterRun is working in the background') }}</h2>
+        <p>{{ t('任务结束后会自动读取本机记录。请保持后台任务运行。','Local records will load automatically when the current operation finishes.') }}</p>
+        <button :disabled="!!pending" @click="syncSnapshot"><RotateCw/>{{ t('刷新状态','Refresh status') }}</button>
+      </div>
       <div v-else-if="pending" class="empty"><LoaderCircle class="spin" :size="26" />{{ t('正在读取本机记录…', 'Loading local history…') }}</div>
       <div v-else class="empty">
         <CircleAlert :size="32"/><h2>{{ t('无法读取本机数据', 'Unable to read local data') }}</h2>

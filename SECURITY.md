@@ -8,6 +8,8 @@ AfterRun runs with the current user's permissions. It never needs root or a priv
 
 ### Local access and cleanup
 
+Usage profile counts the last update of supported primary session files per local date and hour over 30 calendar days. The latest scan stores these counts on this Mac. This can reveal activity patterns. The profile does not extract session text, save session identities or send the counts to a model.
+
 - The desktop ships bundled local assets. The webview has event and window-drag permissions. It has no generic filesystem, shell or remote-content plugin. The backend accepts scan and item identifiers for moves, validates each stored candidate against the current built-in roots, then checks ownership, links, file identity, modification time and observable usage.
 - A directory name, YAML entry, file age or amount of storage used never grants cleanup authority by itself. The [compiled rules](docs/RULES.md) restrict supported logs to exact paths. Finishing a registered task saves a manifest of file identities. Later additions and changed files require a new approval. Browser profile markers protect entire task subtrees.
 - [Developer and browser caches](docs/CACHES.md) are **manual only**. The two preview switches are enabled by default and can be turned off independently. Selecting a schedule never authorizes moving these files. Automatic moves require a separate opt-in and apply only to qualifying logs and finished task files. A `.afterrun-keep` marker protects its directory and descendants.
@@ -20,7 +22,7 @@ AfterRun runs with the current user's permissions. It never needs root or a priv
 
 - [Persistent protection](docs/RULES.md#persistent-group-protection) excludes one group ID from manual and scheduled moves. The group remains visible in usage totals. Related groups, including groups nested under the same path, remain independent. Changing protection replaces any existing inventory and invalidates its old scan ID. The mover rechecks the saved list. Protection never blocks restoration from Trash. Smart archive rechecks protections for both compression and expansion.
 - Use **Preview impact** or `afterrun schedule-preview` to check today's potential automatic scope. The preview saves no preferences or scan record and never moves files. It cannot authorize a later move. A positive estimate can appear even when automatic cleanup is disabled or a warning would block it. Actual runs check again. The separate `run-due` command can move files.
-- AfterRun 0.3.0 through 0.8.1 read 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
+- AfterRun 0.3.0 through 0.9.0 read 0.2.0 state with an empty protection list. The first successful preferences write, including a new protection, upgrades the state database from schema 2 to 3. Opening or previewing a schema 2 profile alone does not perform this upgrade. Update both the desktop app and CLI before saving. Older versions refuse schema 3. Do not lower the database version to bypass that check.
 
 ### Optional read-only reports
 
@@ -82,6 +84,8 @@ Please use a private security report on GitHub when available. Otherwise ask the
 
 ### 本机权限与整理范围
 
+使用画像按本地日期和小时汇总近 30 个自然日内已识别的主会话文件最后修改次数。最近一次扫描会在本机保留分时计数，可能反映使用习惯。画像不读取会话正文，不保存会话标识，也不把分时计数发送给模型。
+
 收工使用当前用户权限，无需管理员权限或特权助手。遇到访问拒绝时可保留跳过状态，无需为消除警告扩大授权。应用会在 `~/Library/Application Support/AfterRun` 保存任务名、原始路径、扫描和整理记录等信息。应用自身不加密这些数据库，请保护账号和备份。
 
 [整理规则](docs/RULES.md)只接受已登记的对象。定期扫描和自动移动需要分别启用，自动移动仅适用于合规的旧诊断日志和已确认结束、文件身份仍与清单一致的任务文件。[开发和浏览器缓存](docs/CACHES.md)默认可预览，移动前必须手动选择并确认。放置 `.afterrun-keep` 可保护所在目录及其子目录。文件名、时间和占用检查有局限，重要资料请放在任务临时区之外。
@@ -94,7 +98,7 @@ Please use a private security report on GitHub when available. Otherwise ask the
 
 - [持久分组保护](docs/RULES.md#持久分组保护)按分组编号排除手动与自动移动，继续统计占用。路径嵌套的不同分组各自生效。保护变更保存后，已有清单会被替换，旧扫描编号作废。执行时再次检查保护名单。历史恢复仍可使用。
 - “试算影响”或 `afterrun schedule-preview` 仅估算当前符合条件的范围，不保存偏好、不写扫描记录、不移动文件，也不授权未来操作。关闭自动整理或出现扫描警告时仍可能看到非零估算。实际执行前会重新检查。另一个命令 `afterrun run-due` 可能移动文件。
-- 0.3.0 至 0.8.1 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
+- 0.3.0 至 0.9.0 读取 0.2.0 数据时，分组保护名单默认为空。首次成功写入偏好（包括添加保护）会将状态库从 schema 2 升级到 schema 3。仅打开或试算不会触发这次升级。请先同步更新桌面应用与命令行。旧版程序拒绝打开 schema 3，切勿手动降低数据库版本绕过检查。
 
 ### 按需操作与模型外发
 

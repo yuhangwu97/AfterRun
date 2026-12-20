@@ -6,6 +6,7 @@
 <p align="center"><strong>Your coding agent finished. What stayed on your Mac?</strong></p>
 <p align="center">
   <a href="https://yuhangwu97.github.io/AfterRun/">Product tour</a> ·
+  <a href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.9.0/AfterRun-0.9.0-macOS-arm64.dmg">Download DMG</a> ·
   <a href="#build-on-macos">Build on macOS</a> ·
   <a href="docs/HARNESSES.md">Supported tools</a> ·
   <a href="README.zh-CN.md">简体中文</a>
@@ -39,6 +40,12 @@ Open **AI daily report** from the sidebar or menu bar. Compare storage across co
 
 The menu bar shows the latest scan time, tracked and eligible space, free space and task counts. **Smart archive** shows the file size change from the last recorded compression or expansion. Open it to compare this with the change in free space across the volume. **Scan now** opens Storage and starts a fresh scan. Enable desktop notifications in **Settings** for task completions, storage warnings and scheduled results.
 
+## Which assistant updated the most sessions?
+
+Open **Usage profile** from the menu bar after scanning. Choose 7 or 30 days, then select Codex, Antigravity or Claude Code to see the dates and hours of its session file updates. Compare that view with disk usage, archive savings and your latest checkup. Rescan after upgrading.
+
+Each supported primary session file contributes its last modification time once. Background writes count too. These local counts cannot measure hours worked or messages sent. No model key is required.
+
 ## Meet Agent checkup
 
 [See a sample checkup](docs/images/checkup-en.png) · [What AfterRun checks](docs/CODING-INSIGHTS.md)
@@ -63,7 +70,13 @@ Run `afterrun digest` to read local daily activity. The report lists file alloca
 
 ## Build on macOS
 
-**0.8.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
+[Download the Apple Silicon DMG](https://github.com/yuhangwu97/AfterRun/releases/download/v0.9.0/AfterRun-0.9.0-macOS-arm64.dmg) · [CLI, checksums and release notes](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.9.0)
+
+Open the DMG and drag AfterRun to Applications. This preview requires macOS 13+ and is signed ad hoc without Apple notarization. macOS may block first launch. On Intel Macs, build from source.
+
+### From source
+
+**0.9.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -79,7 +92,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.8.1 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.9.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 

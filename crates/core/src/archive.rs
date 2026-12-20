@@ -178,7 +178,7 @@ fn dir(home: &Path, path: &Path) -> Result<File> {
 fn is_number(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
-pub(super) fn matches_group(group: &str, relative: &Path) -> bool {
+pub(crate) fn matches_group(group: &str, relative: &Path) -> bool {
     let Some(name) = relative.to_str() else {
         return false;
     };

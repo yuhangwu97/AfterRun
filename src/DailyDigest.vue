@@ -326,7 +326,8 @@ async function clearCounts() {
 
     <div class="section-title">
       <h2>{{ t('助手变化', 'Agent changes') }}</h2>
-      <button class="link end" :disabled="!!pending" @click="$emit('navigate', 10)">{{ t('助手体检', 'Agent checkup') }}<ArrowRight/></button>
+      <button class="link end" :disabled="!!pending" @click="$emit('navigate', 14)">{{ t('使用画像', 'Usage profile') }}<ArrowRight/></button>
+      <button class="link" :disabled="!!pending" @click="$emit('navigate', 10)">{{ t('助手体检', 'Agent checkup') }}<ArrowRight/></button>
     </div>
     <section class="panel checkup">
       <div class="inline">

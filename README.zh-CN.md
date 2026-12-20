@@ -6,6 +6,7 @@
 <p align="center"><strong>AI 写完了代码，Mac 上还留下了什么？</strong></p>
 <p align="center">
   <a href="https://yuhangwu97.github.io/AfterRun/?lang=zh">产品导览</a> ·
+  <a href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.9.0/AfterRun-0.9.0-macOS-arm64.dmg">下载 DMG</a> ·
   <a href="#在-mac-上安装">在 Mac 上安装</a> ·
   <a href="docs/HARNESSES.md">支持的工具</a> ·
   <a href="README.md">English</a>
@@ -39,6 +40,12 @@ Codex、Claude Code、Cursor 在 Mac 上留下了什么？收工帮你找出持�
 
 菜单栏显示上次扫描时间、工具占用、可整理容量、磁盘可用空间和任务数量。「智能归档」旁显示上次压缩或还原的文件占用变化，点开可对照整盘可用空间的变化。「立即扫描」会打开空间概览并刷新数据。在「定期与偏好」开启系统通知后，桌面端运行期间可收到任务结束、空间预警和计划执行提醒。
 
+## 哪个助手最近更新的会话最多？
+
+从菜单栏打开「使用画像」，切换近 7 天和 30 天。点选 Codex、Antigravity 或 Claude Code，对照会话文件更新的日期和时段，再看占用最大的工具、归档收益和最近的助手体检。升级后请先重新扫描。
+
+每份受支持的主会话文件只统计最后一次修改。后台写入也会计入，不能从中推算消息数量或工时。统计只在本机生成，无需提供模型密钥。
+
 ## 先给助手做次体检
 
 [查看助手体检实机截图](docs/images/checkup-zh.png) · [了解体检范围](docs/CODING-INSIGHTS.md)
@@ -61,7 +68,13 @@ Codex、Claude Code、Cursor 在 Mac 上留下了什么？收工帮你找出持�
 
 ## 在 Mac 上安装
 
-当前为 **0.8.1 预览版**。使用 macOS 13 或更高版本，准备好 Xcode 命令行工具、Rust 和 Cargo、Node.js 22.12+ 及 Corepack。请用普通账号构建。[查看本机构建记录](docs/VERIFICATION.md)
+[下载 Apple Silicon DMG](https://github.com/yuhangwu97/AfterRun/releases/download/v0.9.0/AfterRun-0.9.0-macOS-arm64.dmg) · [命令行包、SHA-256 与发行说明](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.9.0)
+
+打开 DMG，将 AfterRun 拖入「应用程序」。适用于 macOS 13 及以上，采用本地临时签名，未经 Apple 公证。macOS 可能阻止首次启动。Intel Mac 可从源码构建。
+
+### 从源码构建
+
+当前为 **0.9.0 预览版**。使用 macOS 13 或更高版本，准备好 Xcode 命令行工具、Rust 和 Cargo、Node.js 22.12+ 及 Corepack。请用普通账号构建。[查看本机构建记录](docs/VERIFICATION.md)
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -77,7 +90,7 @@ open target/packages
 <details>
 <summary>从旧版本升级</summary>
 
-请同步更新桌面端和命令行工具，再重新扫描。0.8.1 的扫描状态沿用 schema 3，压缩记录单独保存。从 0.2.0 升级时，首次成功保存偏好、保护分组或添加目录会将本机状态库升级到 schema 3，旧版将无法打开。
+请同步更新桌面端和命令行工具，再重新扫描。0.9.0 的扫描状态沿用 schema 3，压缩记录单独保存。从 0.2.0 升级时，首次成功保存偏好、保护分组或添加目录会将本机状态库升级到 schema 3，旧版将无法打开。
 
 从 0.1.0 升级会清除旧扫描预览，保留任务、趋势、偏好和恢复记录。升级后 0.1.0 无法再打开该数据目录。旧版已结束的任务仍受保护，如需开放整理，请核对文件、撤回标记并重新结束任务。
 
