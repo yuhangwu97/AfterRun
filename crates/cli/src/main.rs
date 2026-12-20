@@ -43,6 +43,26 @@ enum Command {
     Wrap(wrap::Wrap),
     /// Scan known tool directories. Prints the preview ID and eligible file IDs.
     Scan,
+    /// Summarize cold files suitable for transparent compression. No paths or file bodies.
+    ArchivePreview {
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        #[arg(long)]
+        restore: bool,
+    },
+    /// Trial, pack or expand an explicitly reviewed group of idle files.
+    Archive {
+        #[arg(long)]
+        stamp: String,
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        #[arg(long = "group", required = true)]
+        groups: Vec<String>,
+        #[arg(long,value_parser=["trial","pack","restore"])]
+        operation: String,
+        #[arg(long, required = true)]
+        confirm: bool,
+    },
     /// Show settings, latest inventory, weekly data, tasks and receipts.
     Status,
     /// Inspect AI process trees. Never sends a signal.
@@ -71,6 +91,14 @@ enum Command {
     },
     /// Read daily agent totals imported from user-selected reports.
     DailyCosts,
+    /// Summarize up to 90 days of local activity. No file names or chat text.
+    Digest {
+        /// Save today's aggregate memory, skill and MCP counts after approval.
+        #[arg(long, requires = "confirm")]
+        capture: bool,
+        #[arg(long, requires = "capture")]
+        confirm: bool,
+    },
     /// Find large files. --duplicates explicitly permits reading contents for local comparison.
     Analyze {
         #[arg(value_parser = ["downloads","movies","scratch"])]
@@ -89,7 +117,7 @@ enum Command {
     /// Preview a path-free report. Sends record local usage. Requires --model and --confirm STAMP to send.
     Advice {
         /// Checkup inspects document metadata and MCP declarations without a disk scan.
-        #[arg(long, default_value="space",value_parser=["space","growth","schedule","checkup"])]
+        #[arg(long, default_value="space",value_parser=["space","growth","schedule","checkup","archive"])]
         focus: String,
         #[arg(long)]
         model: Option<String>,
@@ -224,6 +252,15 @@ fn main() -> Result<()> {
             return print(Engine::open()?.model_trash(&stamp, confirm)?)
         }
         Command::DailyCosts => return print(afterrun_core::daily_costs::report()?),
+        Command::Digest { capture, confirm } => {
+            let engine = Engine::open()?;
+            let action = if capture && confirm {
+                "capture"
+            } else {
+                "read"
+            };
+            return print(afterrun_core::digest::report(&engine, action)?);
+        }
         Command::ImportCosts { source, confirm } => {
             ensure!(
                 !io::stdin().is_terminal(),
@@ -295,6 +332,23 @@ fn main() -> Result<()> {
     let mut e = Engine::open()?;
     match args.command {
         Command::Scan => print(e.scan()?),
+        Command::ArchivePreview { days, restore } => print(e.archive_preview(days, restore)?),
+        Command::Archive {
+            stamp,
+            days,
+            groups,
+            operation,
+            confirm,
+        } => print(e.archive_run(
+            afterrun_core::archive::Request {
+                stamp,
+                days,
+                groups,
+                operation,
+                confirm,
+            },
+            |_, _| true,
+        )?),
         Command::Status => print(e.state()?),
         Command::RunDue => print(e.scheduled()?),
         Command::SchedulePreview {

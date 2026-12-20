@@ -20,7 +20,7 @@ use std::{
 };
 use uuid::Uuid;
 
-mod native {
+pub(crate) mod native {
     use super::*;
 
     extern "C" {

@@ -8,6 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "archive.rs"]
+pub mod archive;
 #[path = "usage_files.rs"]
 mod usage_files;
 pub use usage_files::UsageFiles;

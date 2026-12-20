@@ -1,21 +1,28 @@
 //! macOS shell. The webview cannot pass paths into cleanup or launch commands.
 mod background;
+mod tray;
 use afterrun_core::{
-    advice, analyzer, costs, daily_costs, resources, Engine, Monitor, Receipt, Scan, Settings,
-    Snapshot, Task,
+    advice, analyzer, costs, daily_costs, resources, Engine, Monitor, Receipt, Settings, Snapshot,
+    Task,
 };
 use std::{
-    collections::BTreeMap,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
-use tauri_plugin_notification::NotificationExt;
 
 type Reply<T> = Result<T, String>;
 static KEEP_RUNNING: AtomicBool = AtomicBool::new(true);
+static STOP_ARCHIVE: AtomicBool = AtomicBool::new(false);
+static ARCHIVING: AtomicBool = AtomicBool::new(false);
+struct ArchiveGuard;
+impl Drop for ArchiveGuard {
+    fn drop(&mut self) {
+        ARCHIVING.store(false, Ordering::Release);
+    }
+}
 static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 async fn worker<T: Send + 'static>(
@@ -35,8 +42,42 @@ fn locked<T>(f: impl FnOnce(&mut Engine) -> anyhow::Result<T>) -> anyhow::Result
 }
 
 #[tauri::command]
-async fn state() -> Reply<Snapshot> {
-    worker(|| locked(|e| e.state())).await
+async fn state(app: AppHandle) -> Reply<Snapshot> {
+    worker(move || locked(|e| tray::snapshot(&app, e, tray::Event::Refresh))).await
+}
+
+#[tauri::command]
+async fn digest_report(action: String) -> Reply<afterrun_core::digest::Report> {
+    worker(move || locked(|e| afterrun_core::digest::report(e, &action))).await
+}
+#[tauri::command]
+async fn archive_preview(days: u32, restore: bool) -> Reply<afterrun_core::archive::Preview> {
+    worker(move || locked(|e| e.archive_preview(days, restore))).await
+}
+#[tauri::command]
+fn stop_archive() {
+    STOP_ARCHIVE.store(true, Ordering::Release);
+}
+#[tauri::command]
+async fn archive_run(
+    app: AppHandle,
+    request: afterrun_core::archive::Request,
+) -> Reply<afterrun_core::archive::Outcome> {
+    if ARCHIVING.swap(true, Ordering::AcqRel) {
+        return Err("归档正在进行 · Archive in progress".into());
+    }
+    let guard = ArchiveGuard;
+    STOP_ARCHIVE.store(false, Ordering::Release);
+    worker(move || {
+        let _guard = guard;
+        locked(|e| {
+            e.archive_run(request, |done, total| {
+                let _ = app.emit("afterrun-archive-progress", (done, total));
+                !STOP_ARCHIVE.load(Ordering::Acquire)
+            })
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -201,9 +242,8 @@ async fn reveal_usage_file(scan_id: String, id: String) -> Reply<()> {
 async fn scan(app: AppHandle) -> Reply<Snapshot> {
     worker(move || {
         locked(|e| {
-            let s = e.scan()?;
-            summary(&app, &e.settings()?, &s, None, false);
-            e.state()
+            e.scan()?;
+            tray::snapshot(&app, e, tray::Event::Scan)
         })
     })
     .await
@@ -297,13 +337,10 @@ async fn configure(app: AppHandle, settings: Settings, expected: Settings) -> Re
                     "AfterRun"
                 });
             }
-            if let Some(tray) = app.tray_by_id("afterrun") {
-                let _ = tray.set_menu(Some(menu(&app, &settings)?));
-            }
             if let Some(err) = removal_error {
                 return Err(err.context("退出后运行已关闭，但未能确认移除系统注册 · Runs after quitting are disabled. macOS registration removal is unconfirmed."));
             }
-            e.state()
+            tray::snapshot(&app, e, tray::Event::Refresh)
         })
     })
     .await
@@ -366,88 +403,14 @@ fn show(app: &AppHandle) {
     }
 }
 
-fn summary(
-    app: &AppHandle,
-    cfg: &Settings,
-    scan: &Scan,
-    receipt: Option<&Receipt>,
-    scheduled: bool,
-) {
-    let zh = cfg.language == "zh";
-    let mut tools = BTreeMap::new();
-    for group in &scan.groups {
-        *tools.entry(group.tool.as_str()).or_insert(0u64) += group.bytes;
-    }
-    let mut lines = Vec::new();
-    if cfg.low_space_gb > 0 && scan.free < u64::from(cfg.low_space_gb) * 1_000_000_000 {
-        lines.push(
-            if zh {
-                "磁盘可用空间不足"
-            } else {
-                "Low free disk space"
-            }
-            .to_string(),
-        );
-    }
-    if cfg.tool_budget_gb > 0 {
-        let names = tools
-            .into_iter()
-            .filter(|(_, v)| *v >= u64::from(cfg.tool_budget_gb) * 1_000_000_000)
-            .map(|(k, _)| k)
-            .collect::<Vec<_>>();
-        if !names.is_empty() {
-            lines.push(format!(
-                "{} {}",
-                names.join(", "),
-                if zh {
-                    "已达到空间提醒阈值"
-                } else {
-                    "reached the storage limit"
-                }
-            ));
-        }
-    }
-    if scheduled {
-        let n = scan.candidates.len();
-        if let Some(r) = receipt {
-            lines.push(if zh {
-                format!("已移入废纸篓 {} 项，{} 项提示", r.moved, r.errors.len())
-            } else {
-                format!("{} moved to Trash, {} notices", r.moved, r.errors.len())
-            });
-        } else if !scan.warnings.is_empty() {
-            lines.push(
-                if zh {
-                    "扫描不完整，未自动整理"
-                } else {
-                    "Incomplete scan. Cleanup skipped."
-                }
-                .into(),
-            );
-        } else {
-            lines.push(if zh {
-                format!("定期扫描完成，共 {n} 个候选文件")
-            } else {
-                format!("Scheduled scan complete. {n} candidates.")
-            });
-        }
-    }
-    if cfg.notifications && !lines.is_empty() {
-        let _ = app
-            .notification()
-            .builder()
-            .title("AfterRun")
-            .body(lines.join(" · "))
-            .show();
-    }
-}
-
 fn schedule(app: AppHandle) {
     std::thread::spawn(move || loop {
         let result = locked(|e| {
             if let Some((scan, receipt)) = e.scheduled_from("desktop")? {
-                summary(&app, &e.settings()?, &scan, receipt.as_ref(), true);
+                tray::tick(&app, e, tray::Event::Scheduled(&scan, receipt.as_ref()));
                 let _ = app.emit("afterrun-refresh", ());
+            } else {
+                tray::tick(&app, e, tray::Event::Refresh);
             }
             Ok(())
         });
@@ -466,16 +429,6 @@ fn schedule(app: AppHandle) {
         }
         std::thread::sleep(Duration::from_secs(60));
     });
-}
-
-fn menu(app: &AppHandle, settings: &Settings) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    let zh = settings.language == "zh";
-    tauri::menu::MenuBuilder::new(app)
-        .text("show", if zh { "打开收工" } else { "Open AfterRun" })
-        .text("scan", if zh { "立即扫描" } else { "Scan now" })
-        .separator()
-        .text("quit", if zh { "退出收工" } else { "Quit AfterRun" })
-        .build()
 }
 
 fn main() {
@@ -511,6 +464,10 @@ fn main() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            digest_report,
+            archive_preview,
+            archive_run,
+            stop_archive,
             advice_preview,
             analyze_report,
             cost_report,
@@ -560,21 +517,7 @@ fn main() {
             let handle = app.handle();
             let cfg = locked(|e| e.settings()).unwrap_or_default();
             KEEP_RUNNING.store(cfg.keep_in_tray, Ordering::Relaxed);
-            let image = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
-            tauri::tray::TrayIconBuilder::with_id("afterrun")
-                .icon_templated(image)
-                .tooltip("AfterRun")
-                .menu(&menu(handle, &cfg)?)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => show(app),
-                    "scan" => {
-                        show(app);
-                        let _ = app.emit("afterrun-scan", ());
-                    }
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
-                .build(app)?;
+            tray::install(handle, &cfg)?;
             if cfg.language == "en" {
                 if let Some(win) = handle.get_webview_window("main") {
                     win.set_title("AfterRun")?;
@@ -597,6 +540,13 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("Could not start AfterRun")
         .run(|app, event| {
+            if let RunEvent::ExitRequested { ref api, .. } = event {
+                if ARCHIVING.load(Ordering::Acquire) {
+                    api.prevent_exit();
+                    STOP_ARCHIVE.store(true, Ordering::Release);
+                    show(app);
+                }
+            }
             if let RunEvent::Reopen { .. } = event {
                 show(app)
             }

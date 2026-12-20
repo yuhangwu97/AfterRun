@@ -11,7 +11,7 @@
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-AfterRun shows how much space Codex, Claude Code, Cursor and other coding tools use, which folders keep growing and which files you can move to Trash. Your first scan reads file metadata and moves nothing. Chats, worktrees and settings stay put.
+AfterRun shows what Codex, Claude Code, Cursor and other coding tools leave on your Mac. Find growing folders, review eligible files for Trash, or try lossless compression on older agent output. The first scan reads only metadata and moves nothing.
 
 <p align="center">
   <a href="docs/images/forecast-en.png"><img src="docs/images/forecast-en.png" width="860" alt="AfterRun showing eight days of disk readings, a five-day forecast and a breakdown of growth by tool"></a>
@@ -24,6 +24,16 @@ AfterRun shows how much space Codex, Claude Code, Cursor and other coding tools 
 ## Gigabytes on disk and nothing to clean?
 
 Open **Storage → Breakdown**. Separate Codex databases from conversations and visualizations, or compare Antigravity task data with its history. Check the largest item and how many bytes have been unchanged for 30 days. **View largest files** lists up to 20 names in a category and lets you reveal a file in Finder. You can investigate [protected data](docs/RULES.md#inventory) without granting permission to remove it.
+
+**Keep the history. Measure the savings.** Open [Smart archive](docs/ARCHIVE.md), choose a category and click **Try first**. AfterRun compresses temporary copies on this Mac. The trial estimates savings without replacing originals. **Compress selected** needs a separate confirmation. Compare the reduction in file allocation with the change in free space across the volume.
+
+Eligible categories cover specific Antigravity task logs and step outputs, Codex plugin catalog caches and already archived Codex conversations. Databases, active sessions and projects stay excluded. Optional **AI priorities** ranks whole categories using fixed labels and byte totals. The model cannot pick files.
+
+## A day of coding at a glance
+
+Open **AI daily report** from the sidebar or menu bar. Compare storage across common folders, see task finishes and reopenings, and review AfterRun requests alongside [imported tool usage](docs/COSTS.md). Save checkup counts explicitly to compare memories, instructions, skills and MCP declarations over time. The report runs locally without a model call. **Plain text** gives you a summary to copy without file names or paths.
+
+The menu bar shows the latest scan time, tracked and eligible space, free space and task counts. Enable desktop notifications in **Settings** for newly observed task completions, storage warnings and scheduled results. The menu uses saved readings. **Scan now** collects a new one.
 
 ## Meet Agent checkup
 
@@ -45,9 +55,11 @@ With multiple categories, you can choose **Prioritize with AI**. You see the exa
 | :---: | :---: |
 | [![Three lines repeated across sample memory and instruction files](docs/images/digest-en.png)](docs/images/digest-en.png) | [![Claude Code and Cursor declare the same service name with different targets](docs/images/overlap-en.png)](docs/images/overlap-en.png) |
 
+Run `afterrun digest` to read local daily activity. The report lists file allocation reductions and expansion costs separately for up to 90 recent operations. To record today’s checkup counts, use `afterrun digest --capture --confirm`.
+
 ## Build on macOS
 
-**0.6.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. The [local build](docs/VERIFICATION.md) used Rust 1.95 on Apple Silicon.
+**0.7.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -63,7 +75,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.6.0 shares the storage format used in 0.3.0 and 0.4.0. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.7.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 
@@ -77,7 +89,7 @@ Click **Scan**, compare total and eligible space, then choose files. Use **View 
 | --- | --- |
 | Manual or scheduled | Recognized old Codex desktop logs, Claude Code debug logs and recorded files from completed tasks explicitly marked disposable. |
 | Manual selection only | [Specific caches](docs/CACHES.md) for npm, Cargo, Go, pip, Xcode, Chromium and Playwright MCP. Removing them may require another download or build. |
-| Inventory only | Chats, worktrees, checkpoints, browser profiles, custom tool folders and unrecognized files. |
+| Excluded from Trash | Chats, worktrees, checkpoints, browser profiles, custom tool folders and unrecognized files. Smart archive has a separate, manual [allowlist](docs/ARCHIVE.md). |
 
 **Try a week of [scheduled scans](docs/SCHEDULING.md).** Choose daily or weekly scans in Settings, select **Record** and preview the impact. Background checks after quitting and automatic moves require separate opt-ins. Retention defaults to 14 days. Scan warnings block automatic moves.
 
@@ -89,6 +101,8 @@ Extract the CLI archive and place `afterrun` on your PATH. From your project, la
 
 ```sh
 afterrun wrap "Review a change" -- codex
+afterrun digest
+afterrun archive-preview --days 7
 afterrun task archives
 ```
 
@@ -109,7 +123,7 @@ The example protects files. Add `--disposable` before the task name only if all 
 
 Settings, inventory, 90 days of trends, the last 90 schedule attempts, task files, manifests, costs and recovery records live in `~/Library/Application Support/AfterRun`. Databases are unencrypted. Keep paths, task names and CLI output private. Model keys and answers stay out of the database.
 
-Disable background scheduling and launch at login before uninstalling. Restore wanted files and copy out task data. Removing the app leaves its data directory intact. Deleting that directory removes scratch files and recovery mappings.
+Disable background scheduling and launch at login before uninstalling. Restore wanted files, expand any archives you want uncompressed and copy out task data. Keep interrupted copies in `archive-stage` for inspection. Removing the app leaves its data directory intact. Deleting that directory removes scratch files, recovery mappings and the identity records required by **Expand**.
 
 </details>
 

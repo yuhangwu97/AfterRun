@@ -6,7 +6,8 @@ import { announce, ask, pending, run } from './store'
 import { stamp, t } from './display'
 
 import DailyCosts from './DailyCosts.vue'
-const tab = ref<'app'|'agents'>('app')
+const props = defineProps<{ startWithImports?: boolean }>()
+const tab = ref<'app'|'agents'>(props.startWithImports ? 'agents' : 'app')
 defineEmits<{ advice: [] }>()
 type Rate = 'input' | 'cached' | 'output'
 type Price = { provider: string; model: string; currency: string } & Record<Rate, number>
@@ -79,8 +80,12 @@ function refresh(period: number) {
 // Navigation is also possible during the initial state refresh.
 let deferred = false
 onMounted(() => {
+  if (tab.value === 'agents') return
   deferred = !!pending.value
   if (!deferred) refresh(days.value)
+})
+watch(tab, value => {
+  if (value === 'app' && !report.value && !pending.value) refresh(days.value)
 })
 watch(pending, value => {
   if (deferred && !value) {

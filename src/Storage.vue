@@ -9,7 +9,7 @@ import UsageDetails from './UsageDetails.vue'
 import { concentration } from './usage'
 import { ChartPie } from 'lucide-vue-next'
 
-const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: []; checkup: [] }>()
+const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: []; checkup: []; archive: [] }>()
 const lane = ref('all')
 const props = defineProps<{startWithUsage?: string}>()
 const inspecting = ref(props.startWithUsage || '')
@@ -407,11 +407,11 @@ async function cleanup() {
     </section>
     <footer v-if="!inspecting && !candidates.length && !selected.length && lane==='all'" class="action-bar">
       <div class="grow">
-        <strong>{{ t('继续检查编程环境','Check your workspace') }}</strong>
-        <small>{{ t('查看记忆、技能和 MCP 配置，或定期记录空间变化。','Review memories, skills and MCP, or track growth over time.') }}</small>
+        <strong>{{ t('保留文件也能节省空间','Keep files and save space') }}</strong>
+        <small>{{ t('查看哪些旧日志和缓存适合无损压缩。','Find old logs and caches suitable for lossless compression.') }}</small>
       </div>
-      <button class="link" @click="emit('settings')">{{ t('定期扫描','Schedule') }}</button>
-      <button @click="emit('checkup')"><ShieldCheck/>{{ t('助手体检','Agent checkup') }}</button>
+      <button class="link" @click="emit('checkup')"><ShieldCheck/>{{ t('助手体检','Agent checkup') }}</button>
+      <button class="primary" @click="emit('archive')">{{ t('智能归档','Smart archive') }}<ArrowRight/></button>
     </footer>
     <footer v-else-if="!inspecting" class="action-bar">
       <div class="grow" aria-live="polite">

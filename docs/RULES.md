@@ -22,6 +22,8 @@ After rescanning, **Storage → Breakdown** shows metadata summaries per directo
 
 ### Restricted eligibility
 
+This table covers moves to Trash.
+
 | Location or type | Eligible pattern | Sources and limits |
 | --- | --- | --- |
 | Codex desktop | `~/Library/Logs/com.openai.codex/YYYY/MM/DD/codex-desktop-<id>.log` | [Official log path](https://learn.chatgpt.com/docs/reference/troubleshooting), [observed file name](https://github.com/openai/codex/issues/49622). The ID accepts ASCII letters, digits, underscores and hyphens. |
@@ -32,6 +34,12 @@ After rescanning, **Storage → Breakdown** shows metadata summaries per directo
 | Other inventory | None | Includes archived sessions, worktrees, checkpoints, database state and unrecognized layouts. |
 
 Each candidate must be a single-link regular file owned by the current effective user, old enough under the selected retention policy and enabled by category. For caches, both the modification and reported access times must meet the retention period. Closing the relevant tools before moving files reduces the chance of interrupting a build or reload. Future work may need another download or compilation.
+
+### Separate compression rules
+
+[Smart archive](ARCHIVE.md) cannot add files to this Trash list. It has its own fixed allowlist for specific Antigravity task logs and step outputs, Codex catalog caches and already archived sessions. Manual approval is required for each trial, compression and expansion. Schedules and task completion never run these operations.
+
+A trial reads contents and measures temporary copies locally. Compression can replace verified files in place. The file allocation delta and the volume free-space delta may differ. Expansion rechecks identity at the same path, content, protections and activity. The archive ledger stores digests without raw paths. Preserve any interrupted staging copies.
 
 ### Persistent group protection
 
@@ -69,7 +77,7 @@ The preview does not save preferences, replace the current inventory, add a scan
 
 In **History → Files**, search by name, path or the original number, such as `#3`. A single-item restore only attempts that entry. Filtering never renumbers the original batch. **Restore batch** includes recoverable files outside the visible results and skips previously restored items. For CLI examples and conflict handling, see [Recovery](../SECURITY.md#recovery).
 
-AfterRun versions 0.3.0 through 0.6.0 read a schema 2 profile from 0.2.0 with an empty initial protection list. The first successful preference write, including adding a protection, upgrades `state.sqlite3` to schema 3. An ordinary scan or schedule preview alone does not upgrade schema 2. Older binaries reject schema 3. Use the same app and CLI version. New profiles start at schema 3. Schema 1 upgrades on open and discards its outdated inventory while retaining preferences and history.
+AfterRun versions 0.3.0 through 0.7.0 read a schema 2 profile from 0.2.0 with an empty initial protection list. The first successful preference write, including adding a protection, upgrades `state.sqlite3` to schema 3. An ordinary scan or schedule preview alone does not upgrade schema 2. Older binaries reject schema 3. Use the same app and CLI version. New profiles start at schema 3. Schema 1 upgrades on open and discards its outdated inventory while retaining preferences and history.
 
 ### Task approvals and exclusions
 
@@ -114,6 +122,12 @@ Place an empty `.afterrun-keep` file in a task folder, supported log or cache di
 
 保护名单变更保存后，已有扫描清单会被重新扫描的结果替换。旧扫描编号不能继续整理，移动时还会复核当前保护。解除保护不会取消保留期、类别开关、任务指纹、目录标记等其他限制，也不会自动恢复文件或更改任务确认。
 
+### 独立的压缩规则
+
+[智能归档](ARCHIVE.md#中文)不会扩大移入废纸篓的范围。它只匹配特定的 Antigravity 任务日志和步骤输出、Codex 插件目录缓存及已归档会话。试压、压缩、还原每次均需另行确认，定期计划和任务结束都不会触发这些操作。
+
+试压在本机读取正文并测量临时副本。正式压缩可原位替换校验过的文件。文件分配量减少与整盘可用量变化可能不同。还原要重新核验原路径、文件身份、内容、保护和空闲状态。压缩登记库仅留身份与内容摘要，不存原始路径。若操作中断，请保留暂存副本。
+
 ### 手动与定期整理
 
 - **默认手动扫描。** 启用定期扫描后，自动移动仍须单独开启，且仅处理符合规则的旧诊断日志和已明确结束的专属任务临时文件。临时文件的修改时间和任务结束时间均须超过保留期。扫描出现警告会阻止本次自动移动。已移动并恢复的同一文件不会再次自动移走。
@@ -128,7 +142,7 @@ Place an empty `.afterrun-keep` file in a task folder, supported log or cache di
 
 整理记录中的文件清单支持按名称、路径或原批次序号（如 `#3`）查找。筛选不会重排序号。单项恢复只尝试该文件，之后仍可恢复整批。整批操作包括搜索结果以外的可恢复文件，跳过已经恢复的项目。命令行示例和冲突处理见[安全与恢复](../SECURITY.md#恢复与问题报告)。
 
-0.3.0 至 0.6.0 可以读取 0.2.0 的 schema 2 数据，分组保护名单初始为空。首次成功写入偏好（包括添加保护）时，`state.sqlite3` 升级到 schema 3。单独扫描或试算不会升级 schema 2。旧版程序拒绝打开 schema 3，请同步更新桌面应用与命令行。新建数据直接采用 schema 3。更早的 schema 1 在首次打开时升级，清除过期扫描清单，保留偏好与历史。
+0.3.0 至 0.7.0 可以读取 0.2.0 的 schema 2 数据，分组保护名单初始为空。首次成功写入偏好（包括添加保护）时，`state.sqlite3` 升级到 schema 3。单独扫描或试算不会升级 schema 2。旧版程序拒绝打开 schema 3，请同步更新桌面应用与命令行。新建数据直接采用 schema 3。更早的 schema 1 在首次打开时升级，清除过期扫描清单，保留偏好与历史。
 
 ### 任务确认与保护
 

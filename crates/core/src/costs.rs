@@ -198,7 +198,22 @@ pub fn report(days: u32) -> Result<CostReport> {
     let mut db = open()?;
     let tx = db.transaction()?;
     let total_requests = tx.query_row("SELECT COUNT(*) FROM attempts", [], |r| r.get(0))?;
-    let mut stmt = tx.prepare(
+    let rows = model_rows(&tx, since, i64::MAX)?;
+    Ok(CostReport {
+        days,
+        total_requests,
+        requests: rows.iter().map(|r| r.requests).sum(),
+        missing_usage: rows.iter().map(|r| r.missing_usage).sum(),
+        estimated_requests: rows.iter().map(|r| r.estimated_requests).sum(),
+        estimates: estimates(&rows),
+        rows,
+    })
+}
+
+// Inclusive endpoints let the daily digest use the same pricing rules as
+// the rolling report, including unclassified inputs and missing usage.
+pub(crate) fn model_rows(db: &Connection, since: i64, through: i64) -> Result<Vec<ModelCost>> {
+    let mut stmt = db.prepare(
         "SELECT a.provider, a.model, MAX(a.at), COUNT(*), COUNT(a.prompt), COUNT(a.cached),
                 COALESCE(SUM(a.prompt - a.cached),0), COALESCE(SUM(a.cached),0),
                 COALESCE(SUM(CASE WHEN a.cached IS NULL THEN a.prompt END),0),
@@ -206,10 +221,10 @@ pub fn report(days: u32) -> Result<CostReport> {
                 COALESCE(SUM(CASE WHEN a.cached IS NOT NULL THEN a.output END),0),
                 r.currency, r.input, r.cached, r.output
            FROM attempts a LEFT JOIN rates r USING(provider,model)
-          WHERE a.at>=?1 GROUP BY a.provider,a.model ORDER BY MAX(a.at) DESC,a.provider,a.model",
+          WHERE a.at BETWEEN ?1 AND ?2 GROUP BY a.provider,a.model ORDER BY MAX(a.at) DESC,a.provider,a.model",
     )?;
     let rows = stmt
-        .query_map([since], |r| {
+        .query_map([since, through], |r| {
             let provider = r.get::<_, String>(0)?;
             let model = r.get::<_, String>(1)?;
             let requests = r.get::<_, u64>(3)?;
@@ -268,19 +283,15 @@ pub fn report(days: u32) -> Result<CostReport> {
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+pub(crate) fn estimates(rows: &[ModelCost]) -> BTreeMap<String, f64> {
     let mut estimates = BTreeMap::<String, f64>::new();
-    for row in &rows {
+    for row in rows {
         if let (Some(rate), Some(amount)) = (&row.price, row.estimate) {
             *estimates.entry(rate.currency.clone()).or_default() += amount;
         }
     }
-    Ok(CostReport {
-        days,
-        total_requests,
-        requests: rows.iter().map(|r| r.requests).sum(),
-        missing_usage: rows.iter().map(|r| r.missing_usage).sum(),
-        estimated_requests: rows.iter().map(|r| r.estimated_requests).sum(),
-        estimates,
-        rows,
-    })
+    estimates
 }

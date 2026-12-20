@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f7fbff">
   <title>AfterRun — A cleaner Mac for AI coding</title>
-  <meta name="description" content="See what Codex, Claude Code and other coding agents leave on your Mac. Forecast disk growth, review old logs, compare memories and check MCP settings.">
+  <meta name="description" content="See what coding agents leave on your Mac. Try lossless compression on older files, track daily usage and review memories and MCP settings.">
   <meta property="og:title" content="AfterRun · 收工">
   <meta property="og:description" content="Keep the code. Clear the clutter. A local, open-source Mac app for people who code with AI.">
   <meta property="og:image" content="https://yuhangwu97.github.io/AfterRun/images/storage-en.png">
@@ -27,9 +27,9 @@
     </nav>
     <main>
       <section class="hero wrap">
-        <a class="release" href="https://github.com/yuhangwu97/AfterRun/blob/main/docs/VERIFICATION.md"><i></i><span data-zh="0.6.0 预览版 · 占用分析">Preview 0.6.0 · Storage breakdown</span> <span aria-hidden="true">›</span></a>
+        <a class="release" href="https://github.com/yuhangwu97/AfterRun/blob/main/docs/ARCHIVE.md"><i></i><span data-zh="0.7.0 预览版 · 智能归档">Preview 0.7.0 · Smart archive</span> <span aria-hidden="true">›</span></a>
         <h1><span data-zh="代码写完了，">Keep the code.</span> <em data-zh="该收工了。">Clear the clutter.</em></h1>
-        <p data-zh="Codex、Claude Code 和 Cursor 在 Mac 上留下了什么？看清空间去向，核对助手记忆和 MCP 配置，自己决定清理哪些文件。">See what Codex, Claude Code and Cursor leave on your Mac. Track disk growth, compare agent memories and choose what goes to Trash.</p>
+        <p data-zh="看清 Codex、Claude Code 和 Cursor 在 Mac 上占了多少空间。试压旧文件，保留重要记录，从菜单栏查看 AI 开发日报。">See what Codex, Claude Code and Cursor leave on your Mac. Try compressing older files, keep your history and open a daily report from the menu bar.</p>
         <div class="actions">
           <a class="primary" href="#install"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.2 12.4a5.4 5.4 0 0 0 3.1 4.9c-.5 1.4-2.5 5.5-4.9 5.5-1.3 0-2-.8-3.6-.8-1.5 0-2.3.8-3.6.8-2.3 0-5.8-5.3-5.8-10.1 0-3.8 2.3-6.3 5.5-6.3 1.4 0 2.8.9 3.7.9 1 0 2.4-1.1 4.2-1 1 0 3.2.2 4.5 2.2-1.6 1-3.1 2.1-3.1 3.9ZM15 4.6c-.8.9-2 1.5-3.2 1.4a5.3 5.3 0 0 1 1.3-3.7A5.5 5.5 0 0 1 16.5.6c.1 1.6-.6 3.1-1.5 4Z"/></svg><span data-zh="在 Mac 上安装">Build for Mac</span></a>
           <a class="secondary" href="#tour"><span data-zh="看看怎么用">Explore the app</span> <span aria-hidden="true">↓</span></a>
@@ -78,7 +78,9 @@
           <a class="more" href="https://github.com/yuhangwu97/AfterRun/blob/main/SECURITY.md" data-zh="了解安全边界 ↗">Read the safety guide ↗</a>
         </div>
         <div class="faq">
-          <details open><summary data-zh="哪些内容会送给 AI？">What can the model see?</summary><p data-zh="AI 复核是可选项。你先预览，再确认发送。助手体检只分享计数和固定提示，不发送记忆正文、服务名称或地址。模型只能排序，不能修改配置。">AI review is optional. Preview and confirm every request. Agent checkup shares counts and a fixed prompt, excluding memory text, service names and addresses. The model can prioritize findings. It cannot edit settings.</p></details>
+          <details open><summary data-zh="保留旧记录，能省多少空间？">How much space could I save?</summary><p data-zh="智能归档可在本机试压特定 Antigravity 任务日志、步骤输出、Codex 插件目录缓存和已归档会话。试压只测副本。另行确认压缩后，对照文件实际减少的占用和整盘可用空间变化。">Try compressing copies of eligible Antigravity task logs and step outputs, Codex catalog caches and archived chats. The trial changes no originals. Confirm compression separately, then compare the reduction in file allocation with the change in free disk space.</p><a class="more" href="https://github.com/yuhangwu97/AfterRun/blob/main/docs/ARCHIVE.md" data-zh="查看压缩和还原条件 ↗">Check compression and expansion rules ↗</a></details>
+          <details><summary data-zh="菜单栏和日报可以看什么？">What’s in the menu bar and daily report?</summary><p data-zh="菜单栏显示上次扫描的占用和可用空间、任务数量及提醒。打开 AI 开发日报，比较磁盘变化、任务记录和模型费用。手动保存体检计数后，还能比较记忆文件和 MCP 配置数量。">Check the last scan, free space, tasks and alerts from the menu bar. Open the daily report for storage changes, task events and model costs. Save checkup counts to compare memory files and MCP declarations over time.</p></details>
+          <details><summary data-zh="哪些内容会送给 AI？">What can the model see?</summary><p data-zh="AI 复核可选，每次先预览再确认。归档排序只发送固定指令、分类名和总字节数。助手体检仅分享统计和固定提示。模型不能选择文件、执行压缩或修改配置。">AI review is optional. Preview and confirm each request. Archive ranking sends fixed instructions, category names and total bytes. Agent checkup shares aggregate counts and a fixed prompt. The model cannot select files, compress them or change settings.</p></details>
           <details><summary data-zh="定期任务会自动删除文件吗？">What can a schedule move?</summary><p data-zh="默认关闭自动整理。单独开启后，仅处理符合保留期的特定旧日志和明确标记可丢弃的任务临时文件。开发和浏览器缓存仍须手动选择。">Automatic moves are off by default. If enabled, only eligible old diagnostics and explicitly disposable task files qualify after the retention period. Developer and browser caches require manual selection.</p></details>
           <details><summary data-zh="还能找回整理过的文件吗？">Can I undo a cleanup?</summary><p data-zh="清空废纸篓前，可从整理记录尝试逐项或整批恢复。目标重名时不会覆盖。移动到废纸篓仍占空间。Docker 镜像回收为独立的永久操作，须二次确认。">Try restoring one file or a whole batch from History before emptying Trash. Existing destinations stay untouched. Files in Trash still occupy space. Docker image removal is a separate, permanent action with two confirmations.</p></details>
           <details><summary data-zh="支持哪些编程助手？">Which agents are covered?</summary><p data-zh="内置 33 个目录预设，支持添加自定义只读目录。MCP 检查覆盖 14 种工具。各工具支持的记忆位置和整理范围不同。">Explore 33 storage presets or add read-only folders. MCP checks cover 14 clients. Memory locations and cleanup eligibility vary by tool.</p><a class="more" href="https://github.com/yuhangwu97/AfterRun/blob/main/docs/HARNESSES.md" data-zh="查看工具列表 ↗">Browse the catalog ↗</a></details>
@@ -88,7 +90,7 @@
         <div class="wrap">
           <img src="site/icon.png" alt="" width="74" height="74" loading="lazy">
           <h2 data-zh="在自己的 Mac 上构建">Build on your Mac</h2>
-          <p data-zh="0.6.0 开源预览版。需要 macOS 13 及以上、Xcode 命令行工具、Rust、Cargo、Node.js 22.12+ 和 Corepack。">Open-source preview 0.6.0. You'll need macOS 13+, Xcode Command Line Tools, Rust, Cargo, Node.js 22.12+ and Corepack.</p>
+          <p data-zh="0.7.0 开源预览版。需要 macOS 13 及以上、Xcode 命令行工具、Rust、Cargo、Node.js 22.12+ 和 Corepack。">Open-source preview 0.7.0. You'll need macOS 13+, Xcode Command Line Tools, Rust, Cargo, Node.js 22.12+ and Corepack.</p>
           <div class="commands">
             <button id="copy" data-zh="复制命令">Copy commands</button>
             <pre><code id="build">git clone https://github.com/yuhangwu97/AfterRun.git

@@ -1,0 +1,74 @@
+# Smart archive · 智能归档
+
+[English](#english) · [中文](#中文) · [Task manifests / 任务清单](ARCHIVES.md)
+
+## English
+
+Keep older agent output at its original path and use macOS transparent compression to reduce its allocation. **Smart archive** is manual. A cleanup schedule, a [task manifest](ARCHIVES.md) or an AI suggestion gives no permission to compress anything. Keep an independent backup of important data.
+
+### Which files can qualify?
+
+Only these patterns under the current user's home are considered. The group IDs also work with the CLI.
+
+| ID | Category | Pattern |
+| --- | --- | --- |
+| `logs` | Antigravity generated task logs | `.gemini/antigravity/brain/<uuid>/.system_generated/tasks/task-<number>.log` |
+| `outputs` | Antigravity generated step output | `.gemini/antigravity/brain/<uuid>/.system_generated/steps/<number>/output.txt` |
+| `catalog` | Codex remote plugin catalog cache | `.codex/cache/remote_plugin_catalog/<16 lowercase hex digits>.json` |
+| `archived` | Already archived Codex conversations, including chat text | `.codex/archived_sessions/rollout-<YYYY-MM-DDTHH-MM-SS>-<uuid>.jsonl` |
+
+The [native allowlist](../crates/core/src/archive.rs) excludes active chats, databases, project folders, images, installed plugins and custom roots. A non-default `CODEX_HOME` disables the Codex categories. Antigravity also requires an old matching conversation database without SQLite sidecars, and checks the task tree for recent writes. The database stays in place.
+
+### Try, review, then decide
+
+1. Quit the relevant tool first. Open **Smart archive → Compress**. Choose 2, 7, 14 or 30 days since modification (default 7). The preview reads metadata and lists counts and current allocations by category. It covers up to the 2,000 largest candidates. Selecting a category covers every matching item in this preview.
+2. Confirm **Try first** to read contents locally, compress temporary copies and verify them. The trial estimates savings. Originals stay in place and the trial frees no space.
+3. Confirm **Compress selected** separately. AfterRun rechecks the preview, then works file by file. Keep the app running. Changed, busy or unsuitable items may be skipped. Choose **Stop** to finish the current file and leave earlier changes in place.
+4. Check **Allocation reduced** for the difference in allocated blocks on successful files. **Volume free change** is a separate before/after reading of the whole volume. Snapshots, shared blocks and unrelated writes can reduce, erase or reverse that change.
+
+**AI priorities** is optional. With at least two recognized categories, preview and confirm a request to rank Antigravity task data, the Codex cache or archived Codex sessions. Its prompt contains fixed instructions, category names and total bytes from the scan. The totals can include files outside this allowlist. AfterRun accepts only a review order. Selection, trial and compression stay local.
+
+### Verification and expansion
+
+- Files must be regular, single-link, owned by the current user, on the home volume and 128 KiB–256 MiB in logical size. Compression also requires at least 128 KiB allocated. Directory protections such as `.afterrun-keep` apply. Each step needs free space of at least twice the file's logical size plus 512 MiB.
+- AfterRun stages copies privately and compares SHA-256 content digests, length, owner, group, permissions, modification time and [supported attributes](../crates/core/src/archive_metadata.rs). ACLs and unsupported attributes can prevent processing. Compression must save more than 4 KiB per file. After a verified copy is swapped into place, AfterRun checks again before removing the redundant copy. File identity, creation, access and status-change times can change.
+- **Expand** also needs confirmation and free space. It applies only to files compressed by AfterRun that still match the saved path and identity token, content digest, protection and idle checks. The modification cutoff is two days. Moving, rewriting or replacing a file can remove it from this workflow. Expansion keeps the current contents and cannot recover deleted data or older versions.
+- Under `~/Library/Application Support/AfterRun`, `archives.sqlite3` holds identity and content digests, exchange records and operation summaries. Original paths are hashed in the identity token. Keep this database for expansion. If interrupted, preserve `archive-stage` and the database for inspection. Pending copies block another run and may contain private originals. Avoid deleting or publishing them.
+
+### CLI
+
+Start with `afterrun archive-preview --days 7`. Check the groups and replace `STAMP` below with the returned stamp. This example requests a trial only for the catalog cache.
+
+```sh
+afterrun archive --days 7 --stamp STAMP --group catalog --operation trial --confirm
+```
+
+For compression, review the preview again and explicitly select `--operation pack`. For expansion, first run `afterrun archive-preview --restore` and use its matching stamp with `--operation restore`. Keep the same day setting as the preview. Stamps expire after 15 minutes. Refresh if files, protections or the candidate set change.
+
+To preview the separate [AI request](AI-ADVICE.md), run `afterrun advice --focus archive` after an inventory scan. Its confirmation stamp cannot authorize compression.
+
+## 中文
+
+「智能归档」使用 macOS 透明压缩，减少旧文件占用，保留原路径和内容。每次操作都要手动确认。定期整理、[任务结束时的清单归档](ARCHIVES.md)和 AI 排序都不能授权压缩。重要资料请另行备份。
+
+### 处理范围
+
+上表列出四类精确路径。Antigravity 仅处理系统生成的任务日志和步骤输出，还会核查任务目录近期写入、对应会话数据库的修改时间及其辅助文件。Codex 仅处理远程插件目录缓存和已归档会话，后者含聊天正文。若 `CODEX_HOME` 指向非默认位置，跳过两类 Codex 文件。数据库、活跃会话、图片、项目、已安装插件和自定义目录均不参与压缩。
+
+### 怎么看节省量？
+
+1. 建议先退出相关工具。打开「智能归档 → 压缩归档」，选择 2、7、14 或 30 天未改动，默认 7 天。预览只读元数据，按占用取最大的 2,000 个候选。勾选一个类别会覆盖本批该类的全部候选。
+2. 确认「先试压」后在本机读取内容，压缩并校验临时副本。试压只估算潜力，原件不变，尚未释放空间。
+3. 另行确认「压缩所选」才会逐个复核、替换文件。请保持收工运行。文件变更、占用中或不适合压缩时会跳过。点「停止处理」会在当前文件完成后停下，保留已完成的更改。
+4. 「文件占用减少」按成功处理文件的前后磁盘块差计算。「整盘可用空间变化」还受快照、共享块和其他程序写入影响，可能更少、为零或为负数。
+
+「AI 排序」可选。至少有两类可比较时，先预览再确认发送。提示仅含固定指令、固定分类名和扫描时的分类总字节数。Antigravity 任务资料、Codex 缓存和已归档会话的总量包含不符合压缩条件的文件。模型只排列核对顺序，文件选择、试压和压缩均在本机进行。
+
+### 校验和还原
+
+- 仅处理当前用户拥有、与主目录同卷的单链接普通文件，逻辑大小为 128 KiB 至 256 MiB。压缩前分配量至少为 128 KiB。遵守 `.afterrun-keep` 等保护标记。每处理一个文件，需要至少两倍逻辑大小另加 512 MiB 的可用空间。
+- 在私有目录创建副本，核对 SHA-256 内容摘要、长度、所有者、组、权限、修改时间及[支持的扩展属性](../crates/core/src/archive_metadata.rs)。ACL 或不支持的属性可能阻止操作。单个文件压缩要节省超过 4 KiB 才会替换。交换后再次核验，才移除冗余副本。文件标识、创建时间、访问时间和状态变更时间可能改变。
+- 「还原文件」需要单独确认并留出空间。仅对收工压缩过、路径和身份仍匹配、内容摘要一致、至少两天未修改且通过保护与空闲检查的文件生效。移动、改写、替换文件可能让它失去还原资格。还原只解除压缩，无法找回已删除的数据或旧版本。
+- `~/Library/Application Support/AfterRun/archives.sqlite3` 保存身份和内容摘要、交换记录及操作统计。原路径只参与计算身份摘要。还原需要保留此库。若操作中断，请保留同目录的 `archive-stage` 和数据库以便核查。未处理副本会阻止下一次操作，可能含敏感原件，请勿直接删除或公开。
+
+命令行示例见上方 [CLI](#cli)。试压、压缩、还原分别指定 `trial`、`pack`、`restore`，还原要使用带 `--restore` 的专属预览。预览有效期 15 分钟，文件、保护或候选集合变化后请重新分析。扫描后运行 `afterrun advice --focus archive` 可另行预览 [AI 请求](AI-ADVICE.md)，该预览不能用于授权压缩。

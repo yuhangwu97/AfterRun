@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { listen } from '@tauri-apps/api/event'
+import { Archive, CalendarDays } from 'lucide-vue-next'
+import DailyDigest from './DailyDigest.vue'
+import ArchiveView from './ArchiveView.vue'
 import {
   Activity, BookOpen, CalendarClock, Search, ChartNoAxesCombined, FolderOpen, HardDrive, History, LoaderCircle,
   RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles, Wallet,
@@ -48,14 +52,18 @@ const routes = [
     keywords: '用量 费用 价格 账单 导入 统计 计费 token usage price billing import ccusage deepseek openai' },
   { zh: '助手体检', en: 'Agent checkup', icon: BookOpen, component: CodingInsights,
     keywords: 'ai编程分析 coding context 处理建议 诊断 记忆 长期指令 技能 配置 查重 连接 memory memories mcp server agents.md rules instructions skills codex claude code cursor gemini opencode' },
+  { zh: 'AI 开发日报', en: 'AI daily report', icon: CalendarDays, component: DailyDigest,
+    keywords: '工作 日报 总结 用量 成本 任务 趋势 记忆 mcp daily digest report usage' },
+  { zh: '智能归档', en: 'Smart archive', icon: Archive, component: ArchiveView,
+    keywords: '压缩 解压 释放空间 还原 保留日志 antigravity codex archive compress reclaim space restore' },
 ]
 const pages = computed(() => routes.map((item, index) => ({
   ...item, index, title: t(item.zh, item.en),
   shortcut: index < 10 ? '⌘' + ((index + 1) % 10) : '',
 })))
 const sections = computed(() => [
-  { name: t('空间与资源', 'Storage & resources'), ids: [0, 1, 2, 3, 4] },
-  { name: t('AI 工作区', 'AI workspace'), ids: [10, 5, 9] },
+  { name: t('空间与资源', 'Storage & resources'), ids: [0, 12, 1, 2, 3, 4] },
+  { name: t('AI 工作区', 'AI workspace'), ids: [11, 10, 5, 9] },
   { name: t('管理', 'Manage'), ids: [6, 7, 8] },
 ].map(section => ({ name: section.name, items: section.ids.map(id => pages.value[id]!) })))
 const destinations = computed(() => sections.value.flatMap(section => section.items))
@@ -63,6 +71,8 @@ const switching = ref(false)
 const blocked = computed(() => !!question.value || (!!pending.value && pending.value !== 'refresh'))
 const page = ref(0)
 const startWithCheckup = ref(false)
+const startWithArchive = ref(false)
+const startWithImports = ref(false)
 const startWithUsage = ref('')
 const syncSnapshot = useSnapshotSync()
 const current = computed(() => pages.value[page.value]!)
@@ -76,6 +86,8 @@ async function navigate(index: number, tool = '', usage = '') {
   })) return
   reviewTarget.value = index === 0 ? tool : ''
   startWithCheckup.value = index === 5 && tool === 'checkup'
+  startWithArchive.value = index === 5 && tool === 'archive'
+  startWithImports.value = index === 9 && tool === 'imports'
   startWithUsage.value = index === 0 ? usage : ''
   page.value = index
 }
@@ -100,6 +112,9 @@ onMounted(async () => {
   refresh()
   try {
     listeners.push(await api.onRefresh(syncSnapshot))
+    listeners.push(await listen<number>('afterrun-navigate', ({payload}) => {
+      if (Number.isInteger(payload) && routes[payload]) void navigate(payload)
+    }))
     listeners.push(await api.onTrayScan(() => {
       if (pending.value || question.value || switching.value) {
         error.value = t('请先完成当前操作，然后重试扫描。','Finish the current operation, then retry the scan.')
@@ -179,7 +194,8 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup } : page === 0 ? { startWithUsage } : {}"
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : {}"
+        @navigate="navigate($event)" @imports="navigate(9,'imports')" @archive="navigate(12)" @archive-advice="navigate(5,'archive')"
         @usage="navigate(0, '', $event)"
         @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)"
         @checkup-advice="navigate(5, 'checkup')" @checkup="navigate(10)" @storage="navigate(0)"

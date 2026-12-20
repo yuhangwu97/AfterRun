@@ -2,7 +2,7 @@
 
 ## 在收工中使用
 
-1. 打开「智能分析」。选择「助手体检」无需先扫描磁盘。也可从[助手体检](CODING-INSIGHTS.md)的「复核建议」点「用 AI 排优先级」。若需「整理建议」「增长原因」或「计划建议」，请先扫描空间。
+1. 打开「智能分析」。选择「助手体检」无需先扫描磁盘。也可从[助手体检](CODING-INSIGHTS.md)的「复核建议」点「用 AI 排优先级」。若需「整理建议」「归档建议」「增长原因」或「计划建议」，请先扫描空间。
 2. 本机模式填写服务的端口和已经安装的模型 ID。服务需要提供兼容 Chat Completions 的接口，例如 [Ollama](https://docs.ollama.com/api/openai-compatibility)。收工只请求本机回环地址，不会替你下载模型、启动服务或向本机发送 API 密钥。请核对服务是否自行转发请求。
 3. 云端可选 [OpenAI](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[DeepSeek](https://api-docs.deepseek.com/api/create-chat-completion/) 或提供相同请求格式的 HTTPS 服务。自定义地址仅接受 `https://域名/v1`。选择 DeepSeek 时预填 `deepseek-flash`，可改为你有权限的其他模型 ID。DeepSeek 请求关闭[思考模式](https://api-docs.deepseek.com/guides/thinking_mode/)，保留简短回答的输出空间。请核对目标服务、费用和数据保留规则。
 4. 点击「预览数据」，核对将发送的完整消息。仅在云端模式下输入本次密钥。点击「确认并分析」，核对目标地址和模型，点「仅发送这次」才会发出请求。每次界面操作只发起一次请求，不自动重试。请求失败或超时也可能已计费。
@@ -11,6 +11,12 @@
 ![使用隔离样本与本机 Ollama 的实际结果](images/advice.png)
 
 [查看 DeepSeek 发送前的预览](images/deepseek.png)
+
+## 归档建议 · Archive review
+
+扫描空间后，可从[智能归档](ARCHIVE.md#中文)点 **AI 排序**。模型只看到固定问题、分类名和分类总占用。它可以调整核对顺序，不能决定具体文件。模型输出缺项、重复或夹带解释时，收工会拒绝整份排序。核对实际压缩效果请在本机手动试压。
+
+After a scan, select **AI priorities** in [Smart archive](ARCHIVE.md) or preview with `afterrun advice --focus archive --model MODEL_ID`. A valid response contains each category letter once. Only the order is used. The model cannot see the file list or initiate a trial. With fewer than two supported categories there is no request.
 
 ## 助手体检 · Agent checkup
 
@@ -39,7 +45,7 @@ The desktop's **AI insights** page works without a model for the local overview.
 
 The CLI defaults to a loopback service on a port from 1024 through 65535. Supply the actual installed model ID. After a storage scan, a bare `afterrun advice` previews eligible tools without contacting a provider. No candidates means there is nothing to rank. For a model request, first obtain the preview bound to that model and port. Replace `STAMP` with its returned value, then confirm explicitly within ten minutes.
 
-命令行体检无需先扫描磁盘。整理、增长和计划建议请先运行 `afterrun scan`，再把 `--focus` 改为 `space`、`growth` 或 `schedule`。请将 `MODEL_ID` 换成实际模型标识。第一条只预览，核对后把返回的 `stamp` 值填入第二条的 `STAMP`。仅在决定发送时才执行第二条。
+命令行体检无需先扫描磁盘。整理、归档、增长和计划建议请先运行 `afterrun scan`，再把 `--focus` 改为 `space`、`archive`、`growth` 或 `schedule`。请将 `MODEL_ID` 换成实际模型标识。第一条只预览，核对后把返回的 `stamp` 值填入第二条的 `STAMP`。仅在决定发送时才执行第二条。
 
 ```sh
 afterrun advice --focus checkup --model MODEL_ID --port 11434

@@ -21,6 +21,7 @@ pub struct Preview {
 enum Ranking {
     Cleanup(ToolRanking),
     Checkup(Checkup),
+    Archive(ArchiveRanking),
 }
 
 struct ToolRanking {
@@ -92,6 +93,151 @@ impl ToolRanking {
     }
 }
 
+// Strip only list punctuation. A category must match a whole known code.
+fn category_code(token: &str) -> &str {
+    token
+        .trim()
+        .trim_start_matches(|c: char| {
+            c.is_ascii_digit() || c.is_whitespace() || ".-、)•*".contains(c)
+        })
+        .trim_matches(['`', '*', ' ', '"'])
+}
+
+struct ArchiveCategory {
+    code: &'static str,
+    title: &'static str,
+    guidance: &'static str,
+    bytes: u64,
+}
+
+struct ArchiveRanking {
+    zh: bool,
+    rows: Vec<ArchiveCategory>,
+}
+
+impl ArchiveRanking {
+    fn from_scan(scan: &Scan, cfg: &Settings) -> Result<Self> {
+        // Match the same three parent directories as Smart archive. No
+        // custom roots, private labels or database strings enter the prompt.
+        let zh = cfg.language == "zh";
+        let t = |cn, en| if zh { cn } else { en };
+        let home = std::env::var_os("HOME").context("Missing HOME")?;
+        let root = std::path::Path::new(&home);
+        let protected = |id: &str| cfg.protected_groups.iter().any(|v| v == id);
+        let mut rows = Vec::new();
+        let mut add = |id: &str, tool: &str, rel: &str, kind: &str, code, title, guidance| {
+            if protected(id) {
+                return;
+            }
+            let path = root.join(rel);
+            let bytes = scan
+                .groups
+                .iter()
+                .find(|g| g.id == id && g.tool == tool && std::path::Path::new(&g.path) == path)
+                .and_then(|g| g.usage.iter().find(|u| u.kind == kind))
+                .map_or(0, |u| u.bytes);
+            if bytes > 0 {
+                rows.push(ArchiveCategory {
+                    code,
+                    title,
+                    guidance,
+                    bytes,
+                });
+            }
+        };
+        add(
+            "harness-antigravity-app",
+            "Antigravity",
+            ".gemini/antigravity",
+            "brain",
+            "antigravity_brain",
+            t("Antigravity 任务资料", "Antigravity task data"),
+            t(
+                "仅核对闲置任务的系统日志和步骤输出，保留其他任务资料。",
+                "Review only system logs and step outputs from idle tasks. Keep other task data.",
+            ),
+        );
+        let codex = root.join(".codex");
+        if !protected("codex-state")
+            && std::env::var_os("CODEX_HOME")
+                .filter(|v| !v.is_empty())
+                .is_none_or(|p| std::path::Path::new(&p) == codex)
+        {
+            add("codex-cache", "Codex", ".codex/cache", "cache", "codex_cache",
+                t("Codex 缓存", "Codex cache"),
+                t("只核对远程插件目录的缓存清单，保留已安装插件和其他缓存。", "Review only cached remote plugin catalogs. Keep installed plugins and other caches."));
+            add("codex-archive", "Codex", ".codex/archived_sessions", "archive", "codex_archived",
+                t("Codex 已归档会话", "Codex archived sessions"),
+                t("仅限已归档会话。确认无需频繁使用后，手动选择并先试压。", "Archived sessions only. Manually select infrequently used records and try compression first."));
+        }
+        ensure!(rows.len() >= 2, "可核对的归档分类不足两类，请直接查看智能归档，未发送请求 · Fewer than two categories. Review Smart archive locally. Nothing sent.");
+        Ok(Self { zh, rows })
+    }
+
+    fn message(&self) -> String {
+        let mut text = if self.zh {
+            "为 Mac 上的无损压缩安排人工核对顺序。兼顾容量、可重建性和恢复风险。任务资料只看旧日志和步骤输出，缓存只看可重建的插件目录，重要会话应谨慎处理。以下为分类总占用（字节），不能当成可释放量。"
+        } else {
+            "Prioritize categories for lossless compression review by size, rebuild cost and recovery risk. Only idle task logs and outputs, rebuildable plugin catalogs and sensitive archived chats may qualify. Sizes are total category bytes, not savings."
+        }.to_owned();
+        for (i, row) in self.rows.iter().enumerate() {
+            text.push_str(&format!(
+                "\n{}. {} · {}",
+                char::from(b'A' + i as u8),
+                row.title,
+                row.bytes
+            ));
+        }
+        text.push_str(if self.zh {"\n按优先级从高至低排序，仅回复每个编号字母一次，不要数字或解释。"} else {"\nReply in priority order with only the letters, each exactly once. No numbers or explanation."});
+        text
+    }
+
+    fn render(&self, reply: &str) -> Result<String> {
+        const INVALID: &str = "未收到完整有效的分类排序，请在智能归档中核对 · Invalid ranking. Review Smart archive locally.";
+        let mut ordered = Vec::new();
+        // Require a permutation of the exact previewed categories. Drop the
+        // entire response on any unknown, repeated or missing entry.
+        for token in reply
+            .bytes()
+            .filter(|b| !b.is_ascii_whitespace() && !b",->[]".contains(b))
+        {
+            let index = token
+                .to_ascii_uppercase()
+                .checked_sub(b'A')
+                .context(INVALID)?;
+            let row = self.rows.get(index as usize).context(INVALID)?;
+            ensure!(!ordered.contains(&row.code), INVALID);
+            ordered.push(row.code);
+        }
+        ensure!(ordered.len() == self.rows.len(), INVALID);
+        let mut lines = vec![if self.zh {
+            "模型建议的核对顺序 · 容量为本机分类总占用。请在智能归档中试压，核实可节省空间。数据库和活跃会话始终受保护。"
+        } else {
+            "Model review order · Sizes cover whole categories. Try compression in Smart archive to measure potential savings. Databases and active sessions remain protected."
+        }.to_owned()];
+        for (i, code) in ordered.iter().enumerate() {
+            let row = self
+                .rows
+                .iter()
+                .find(|r| r.code == *code)
+                .context(INVALID)?;
+            let amount = match row.bytes {
+                0..10_000 => format!("{} B", row.bytes),
+                10_000..1_000_000_000 => format!("{:.2} MB", row.bytes as f64 / 1e6),
+                _ => format!("{:.2} GB", row.bytes as f64 / 1e9),
+            };
+            lines.push(format!(
+                "{}. {} · {}\n{}",
+                i + 1,
+                row.title,
+                amount,
+                row.guidance
+            ));
+        }
+        Ok(lines.join("\n\n"))
+    }
+}
+
 // Each finding has a hardcoded code and guidance. The model only orders
 // observed categories. Its prose, counts, actions and URLs never reach the UI.
 struct Finding {
@@ -114,12 +260,7 @@ impl Checkup {
                 Some((key, n)) if n.trim().parse::<usize>().is_ok() => key,
                 _ => token,
             };
-            let code = token
-                .trim()
-                .trim_start_matches(|c: char| {
-                    c.is_ascii_digit() || c.is_whitespace() || ".-、)•*".contains(c)
-                })
-                .trim_matches(['`', '*', ' ', '"']);
+            let code = category_code(token);
             let Some(item) = self
                 .findings
                 .iter()
@@ -355,6 +496,15 @@ pub(crate) fn preview(
     focus: &str,
 ) -> Result<Preview> {
     let zh = cfg.language == "zh";
+    if focus == "archive" {
+        let archive = ArchiveRanking::from_scan(scan, cfg)?;
+        return Ok(scan_preview(
+            scan,
+            focus,
+            archive.message(),
+            Some(Ranking::Archive(archive)),
+        ));
+    }
     let objective = match (focus, zh) {
         ("space", true) => "根据下列候选容量和重建成本，选出最值得先核对的最多三个工具。优先旧日志，避免影响离线构建。每行仅输出一个原始工具名称，不要数字和解释。",
         ("growth", true) => "只解释有观测数据的变化，简短提出两个可能原因及核实办法。不得预测或把猜测当作事实。",
@@ -461,18 +611,22 @@ pub(crate) fn preview(
         });
         text.push_str(objective);
     }
+    Ok(scan_preview(scan, focus, text, ranking))
+}
+
+fn scan_preview(scan: &Scan, focus: &str, text: String, ranking: Option<Ranking>) -> Preview {
     let mut digest = Sha256::new();
     digest.update(scan.id.as_bytes());
     digest.update(focus.as_bytes());
     digest.update(text.as_bytes());
-    Ok(Preview {
+    Preview {
         stamp: format!("{:x}", digest.finalize()),
         message: text,
         source_scan: Some(scan.id.clone()),
         model: String::new(),
         endpoint: String::new(),
         ranking,
-    })
+    }
 }
 
 extern "C" {
@@ -566,7 +720,12 @@ pub fn analyze(request: Request, current: Preview) -> Result<String> {
         "max_tokens"
     };
     payload[limit_key] = 1024.into();
-    if local && matches!(current.ranking, Some(Ranking::Checkup(_))) {
+    if local
+        && matches!(
+            current.ranking,
+            Some(Ranking::Checkup(_) | Ranking::Archive(_))
+        )
+    {
         payload["temperature"] = 0.into();
     }
     // Keep the short answer budget available for visible recommendations.
@@ -679,6 +838,10 @@ fn finish(
     match ranking {
         Some(Ranking::Cleanup(tools)) => return tools.render(reply),
         Some(Ranking::Checkup(checkup)) => return checkup.render(reply),
+        Some(Ranking::Archive(archive)) => {
+            ensure!(raw["choices"][0]["finish_reason"] != "length", "模型输出不完整，请在智能归档中核对 · Incomplete response. Review Smart archive locally.");
+            return archive.render(reply);
+        }
         None => {}
     }
     // Small instruction models sometimes loop over a numbered list. Do not

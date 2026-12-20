@@ -342,7 +342,7 @@ async function save() {
           <label class="row"><span class="grow">{{ t('磁盘可用空间低于', 'Free space below') }}</span><input type="number" min="0" max="100000" v-model.number="draft.low_space_gb" required/>GB</label>
           <label class="row"><span class="grow">{{ t('单个工具占用达到', 'Storage per tool reaches') }}</span><input type="number" min="0" max="100000" v-model.number="draft.tool_budget_gb" required/>GB</label>
           <label class="row">
-            <span class="item-text">{{ t('系统通知', 'System notifications') }}<small>{{ t('用于桌面端空间提醒和计划通知。需在 macOS 中允许收工发送通知。','Applies to desktop alerts and reports. Allow AfterRun notifications in macOS.') }}</small></span>
+            <span class="item-text">{{ t('系统通知', 'System notifications') }}<small>{{ t('桌面端运行时提醒空间变化、任务结束和计划结果。关闭后不通知。需在 macOS 中允许通知。','Desktop only. Get storage alerts, task completion and schedule updates. Turn off to silence. Requires macOS notification permission.') }}</small></span>
             <input type="checkbox" v-model="draft.notifications"/>
           </label>
         </div>

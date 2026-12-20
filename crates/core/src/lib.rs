@@ -9,6 +9,7 @@ pub mod connections;
 pub mod costs;
 mod custom;
 pub mod daily_costs;
+pub mod digest;
 mod engine;
 pub mod harnesses;
 pub mod memories;
@@ -19,7 +20,7 @@ pub mod scan;
 pub mod storage;
 pub mod tasks;
 mod usage;
-pub use engine::{Engine, UsageFiles};
+pub use engine::{archive, Engine, UsageFiles};
 pub use usage::Usage;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
