@@ -1,4 +1,4 @@
-# AfterRun 0.7.1 · Architecture review / 架构复核
+# AfterRun 0.8.0 · Architecture review / 架构复核
 
 **What does a finished coding task leave behind?** The storage report measures what grew, Agent checkup flags configuration that needs attention, and a task manifest records which temporary files belong to a run. A forecast, a model response or an unreferenced resource cannot authorize cleanup.
 
@@ -21,7 +21,7 @@
 ## 发布前处理了什么
 
 - **清理范围**　从用户主目录到候选文件逐级检查 `.afterrun-keep`。扫描后新加的标记也会在移动前复核。普通日志、缓存和已登记任务共用这项保护。占用统计仍能看见受保护文件。
-- **独立压缩**　智能归档按固定路径筛选，试压只处理副本。压缩和还原分别确认，核验内容摘要、文件属性和占用状态后逐个交换。任务结束时的清单归档只登记元数据。AI 只对固定分类名与扫描总字节数排序，不能批准操作。
+- **独立压缩**　智能归档按固定路径筛选，试压只处理副本。压缩和还原分别确认，核验内容摘要、文件属性和占用状态后逐个交换。任务结束时的清单归档只登记元数据。AI 只根据固定类别、占用与候选数排序，不能批准操作。
 - **本机日报**　按自然日汇总任务结束及重开事件、收工请求、工具用量，分别标注缺失值。扫描只比较两次完整记录共有的分组。体检计数由用户确认后写入，打开日报时保留近 90 天。某类体检不完整时不计算该类变化。
 - **菜单栏**　根据已保存的扫描、任务状态和归档记录更新。命令行生成新扫描后，桌面端会同步读取结果。归档页已有勾选时保留选择并提示重新核对。连续两天完整扫描且分组一致时，增长同时达到 1 GB 和前一天的 25% 才显示增长提醒。桌面端通知需要用户启用并允许 macOS 通知。单独后台计划静默执行。
 - **建议时效**　桌面端核对当前扫描与实际预览的来源。确认时重新盘点，内容、服务、模型或有效期不符就拒绝发送。助手体检只分享统计和预设提示。模型给出的数字、解释和命令不能替换本机体检证据。

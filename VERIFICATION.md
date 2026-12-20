@@ -2,6 +2,14 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.8.0 · Diagnosis, task archives and savings
+
+- Opened Storage Diagnosis from the menu bar on the installed arm64 build. Inspected the combined view and tool filters, expanded the Antigravity breakdown at 830 × 600, and opened the seven-day ranking preview. A temporary local model received category totals only. The app rejected an incomplete ranking and accepted a complete one.
+- Reviewed seven-day history candidates without changing real conversations. Selecting a single idle task narrowed the archive preview to its files. Clearing that selection brought the count back to zero. The preview distinguished the full candidate count from the batch limit.
+- With the packaged CLI and a disposable profile, checked the seven-day minimum, a database with a live sidecar, unrelated JSONL files and a single selected task. Packed and expanded a synthetic transcript and its chunk. All sample hashes matched afterward and the exchange queue was empty.
+- On this Mac, rechecked the allocated blocks and SHA-256 of every newly compressed generated log and step output. The expansion preview matched the combined ledger after restart. Verified separate file savings and whole-volume change. Switched between 7 and 30 days on the daily report and confirmed growth was withheld with only one comparable day.
+- Rust formatting, release Clippy with warnings denied, Vue type checking, production packaging, checksums and deep strict ad-hoc signature verification passed. The running executable matched the app installed from the mounted DMG.
+
 ## 0.7.1 · Installed desktop and menu bar
 
 - The local arm64 DMG and CLI archive passed checksum checks. The app copied from the mounted DMG matched the build and installed bundle. The active process mapped the installed executable. The app was signed ad hoc. Rust formatting, release Clippy with warnings denied, Vue type checking and the production build passed.
