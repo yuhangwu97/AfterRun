@@ -1,4 +1,11 @@
-# AfterRun 0.9.1 · Architecture review / 架构复核
+# AfterRun 0.10.0 · Architecture review / 架构复核
+
+### Disk changes and project activity / 整盘变化与项目活动
+
+- [Disk changes](DISK-GROWTH.md) has a private lock and one atomically replaced baseline. The descriptor walk reuses the scanner's no-follow helpers and the analyzer's thread-local cloud policy. It leaves the cleanup engine available. Process I/O counters and write-capable file handles are sampled separately from allocated blocks. No disk change data reaches the scheduler or advice API.
+- [Project costs](PROJECT-COSTS.md) stores validated daily aggregates in a separate costs table. An explicit, bounded local session read produces transient counters. Neither dataset is added to the existing daily usage report. [Session review](SESSION-LIFECYCLE.md) joins primary session metadata to companion files, persisting only local review decisions. The profile comparison uses the most recent inventory's existing activity histogram.
+
+整盘扫描单独加锁，成功后原子替换一份本机基线，不占用整理引擎。文件分配量、进程写入和可写句柄三类证据分开记录。项目成本的导入账本与单次估算相互独立。会话管理按元数据关联主记录与产物，标签不影响归档或清理资格。使用画像复用最近一次扫描的分时统计。
 
 ### Usage profile / 使用画像
 
