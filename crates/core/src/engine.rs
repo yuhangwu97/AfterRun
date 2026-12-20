@@ -74,13 +74,9 @@ impl Engine {
             guard.metadata()?.is_file() && guard.metadata()?.nlink() == 1,
             "Invalid lock file"
         );
-        match guard.try_lock() {
-            Ok(()) => (),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(anyhow!("AFTER_RUN_BUSY · AfterRun 正在处理其他操作，请稍后重试 · Another operation is running"))
-            }
-            Err(e) => return Err(e.into()),
-        }
+        guard
+            .try_lock()
+            .context("AfterRun 正在处理其他操作，请稍后重试 · Another operation is running")?;
         let store = Store::open(&data)?;
         Ok(Self {
             _guard: guard,

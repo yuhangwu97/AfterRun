@@ -2,6 +2,10 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.9.1 · Background archive contention
+
+During a two-minute CLI trial on 780 synthetic files in a private profile, the installed app showed a background task at startup and after the next scheduler tick. No schedule error appeared. The overview loaded without manual intervention after the lock was released. The separate due-only entry point exhausted its bounded retries during contention and exited successfully on a later invocation after release. The sample had no compressed-file records, exchanges, archive writes or schedule attempts. The regular profile reopened on the usage view.
+
 ## 0.9.0 · Usage profile and Apple Silicon preview
 
 - On a disposable home directory, the packaged CLI counted one Codex rollout, one Antigravity conversation database and one Claude Code primary session. The archived copy, compressed copy, database sidecar and nested subagent file did not add to the counts. Local dates and hours matched the sample metadata.

@@ -26,13 +26,28 @@ impl Drop for ArchiveGuard {
 }
 static ACTIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// Keep the typed cause through the scheduler and launch agent. Only the
+// desktop IPC boundary needs a language-independent status for the view.
+fn lock_busy(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<std::fs::TryLockError>(),
+        Some(std::fs::TryLockError::WouldBlock)
+    )
+}
+
 async fn worker<T: Send + 'static>(
     job: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Reply<T> {
     tauri::async_runtime::spawn_blocking(job)
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| {
+            if lock_busy(&e) {
+                "AFTER_RUN_BUSY · Another operation is running".to_owned()
+            } else {
+                format!("{e:#}")
+            }
+        })
 }
 
 fn locked<T>(f: impl FnOnce(&mut Engine) -> anyhow::Result<T>) -> anyhow::Result<T> {
@@ -442,10 +457,7 @@ fn schedule(app: AppHandle) {
             Ok(())
         });
         if let Err(e) = result {
-            if matches!(
-                e.downcast_ref::<std::fs::TryLockError>(),
-                Some(std::fs::TryLockError::WouldBlock)
-            ) {
+            if lock_busy(&e) {
                 std::thread::sleep(Duration::from_secs(60));
                 continue;
             }
@@ -468,14 +480,7 @@ fn main() {
         for _ in 0..5 {
             match locked(|engine| engine.scheduled_from("background")) {
                 Ok(_) => return,
-                Err(e)
-                    if matches!(
-                        e.downcast_ref::<std::fs::TryLockError>(),
-                        Some(std::fs::TryLockError::WouldBlock)
-                    ) =>
-                {
-                    std::thread::sleep(Duration::from_secs(2))
-                }
+                Err(e) if lock_busy(&e) => std::thread::sleep(Duration::from_secs(2)),
                 Err(_) => std::process::exit(1),
             }
         }
