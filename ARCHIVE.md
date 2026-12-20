@@ -33,6 +33,12 @@ From 0.7.1, AfterRun samples file allocation again after closing the files and r
 
 **AI priorities** is optional. With at least two recognized categories, preview and confirm a request to rank Antigravity task data, the Codex cache or archived Codex sessions. Its prompt contains fixed instructions, category names and total bytes from the scan. The totals can include files outside this allowlist. AfterRun accepts only a review order. Selection, trial and compression stay local.
 
+### Working with large collections
+
+Both **Compress** and **Expand** let you browse batches without changing files in earlier batches. The header on **Expand** shows the full eligible collection. Selection and confirmation apply to one batch. Changing batches clears the selection. A single task can span multiple batches. After writing files, AfterRun refreshes the list from batch 1, so look up the task again before continuing.
+
+The time estimate uses the rate of completed files and can change with file sizes and system activity. After the last file, keep AfterRun open for verification and the inventory refresh. Before exchanging an Antigravity file, AfterRun checks the task tree again for recent writes, including small files outside the selected categories.
+
 ### Verification and expansion
 
 - Files must be regular, single-link, owned by the current user, on the home volume and 128 KiB–256 MiB in logical size, with a 64 KiB minimum for small logs, small output and chunks. The same lower limits apply to allocation before compression. Directory protections such as `.afterrun-keep` apply. Each step needs free space of at least twice the file's logical size plus 512 MiB.
@@ -41,6 +47,8 @@ From 0.7.1, AfterRun samples file allocation again after closing the files and r
 - Under `~/Library/Application Support/AfterRun`, `archives.sqlite3` holds identity and content digests, exchange records and operation summaries. Original paths are hashed in the identity token. Keep this database for expansion. If interrupted, preserve `archive-stage` and the database for inspection. Pending copies block another run and may contain private originals. Avoid deleting or publishing them.
 
 ### CLI
+
+Use `afterrun archive-preview --days 7 --page 2` to browse another batch. Check the returned `page` and `pages` before selecting. A preview beyond the last batch shows the last available one. Pass that same `--page` and its stamp to `afterrun archive`. A mismatched page is rejected. Omit `--page` for batch 1. The `all_groups` totals cover all batches, while `groups` and `tasks` describe only the selected batch.
 
 Start with `afterrun archive-preview --days 7`. Check the groups and replace `STAMP` below with the returned stamp. This example requests a trial only for the catalog cache.
 
@@ -61,6 +69,12 @@ To preview the separate [AI request](AI-ADVICE.md), run `afterrun advice --focus
 ### 处理范围
 
 上表列出精确路径。Antigravity 可处理系统生成的任务日志和步骤输出。7 天及以上方案另列历史任务文字记录及分块，可能包含对话正文。闲置时间不能证明任务已结束。收工还会核查任务目录近期写入、对应会话数据库的修改时间及其辅助文件。Codex 仅处理远程插件目录缓存和已归档会话，后者含聊天正文。若 `CODEX_HOME` 指向非默认位置，跳过两类 Codex 文件。数据库、活跃会话、图片、项目、已安装插件和自定义目录均不参与压缩。
+
+### 文件较多时如何分批操作？
+
+压缩和还原都可以翻批查看，不需要先处理前面的文件。「还原文件」顶部显示全量可还原统计。勾选和确认仅对本批有效，翻批会清空勾选。同一个任务可能跨批。写入后清单回到第 1 批，继续前请重新核对任务。剩余时间按已处理文件的平均速度估算，最后还要等待核验和复扫。替换每个 Antigravity 文件前，收工会再次检查同一任务目录内是否有新写入，包括未勾选的小文件。
+
+命令行用 `afterrun archive-preview --days 7 --page 2` 查看第 2 批。超出范围时预览会返回最后一批。请核对返回的 `page` 和 `pages`，执行时用相同的 `--page` 和该批确认凭据。页码不符会拒绝执行。默认第 1 批。`all_groups` 统计全部候选，`groups` 与 `tasks` 只列本批。
 
 ### 怎么看节省量？
 
