@@ -63,7 +63,7 @@ Run `afterrun digest` to read local daily activity. The report lists file alloca
 
 ## Build on macOS
 
-**0.8.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
+**0.8.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -79,7 +79,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.8.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.8.1 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 

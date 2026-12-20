@@ -74,8 +74,12 @@ async fn digest_report(action: String) -> Reply<afterrun_core::digest::Report> {
     worker(move || locked(|e| afterrun_core::digest::report(e, &action))).await
 }
 #[tauri::command]
-async fn archive_preview(days: u32, restore: bool) -> Reply<afterrun_core::archive::Preview> {
-    worker(move || locked(|e| e.archive_preview(days, restore))).await
+async fn archive_preview(
+    days: u32,
+    restore: bool,
+    page: Option<usize>,
+) -> Reply<afterrun_core::archive::Preview> {
+    worker(move || locked(|e| e.archive_preview_page(days, restore, page.unwrap_or(1)))).await
 }
 #[tauri::command]
 fn stop_archive() {

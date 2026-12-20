@@ -61,7 +61,7 @@ Codex、Claude Code、Cursor 在 Mac 上留下了什么？收工帮你找出持�
 
 ## 在 Mac 上安装
 
-当前为 **0.8.0 预览版**。使用 macOS 13 或更高版本，准备好 Xcode 命令行工具、Rust 和 Cargo、Node.js 22.12+ 及 Corepack。请用普通账号构建。[查看本机构建记录](docs/VERIFICATION.md)
+当前为 **0.8.1 预览版**。使用 macOS 13 或更高版本，准备好 Xcode 命令行工具、Rust 和 Cargo、Node.js 22.12+ 及 Corepack。请用普通账号构建。[查看本机构建记录](docs/VERIFICATION.md)
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -77,7 +77,7 @@ open target/packages
 <details>
 <summary>从旧版本升级</summary>
 
-请同步更新桌面端和命令行工具，再重新扫描。0.8.0 的扫描状态沿用 schema 3，压缩记录单独保存。从 0.2.0 升级时，首次成功保存偏好、保护分组或添加目录会将本机状态库升级到 schema 3，旧版将无法打开。
+请同步更新桌面端和命令行工具，再重新扫描。0.8.1 的扫描状态沿用 schema 3，压缩记录单独保存。从 0.2.0 升级时，首次成功保存偏好、保护分组或添加目录会将本机状态库升级到 schema 3，旧版将无法打开。
 
 从 0.1.0 升级会清除旧扫描预览，保留任务、趋势、偏好和恢复记录。升级后 0.1.0 无法再打开该数据目录。旧版已结束的任务仍受保护，如需开放整理，请核对文件、撤回标记并重新结束任务。
 

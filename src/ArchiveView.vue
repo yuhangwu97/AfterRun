@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { Archive, ArrowRight, CheckCircle2, CircleAlert, LoaderCircle, RotateCcw, RotateCw, ShieldCheck, Sparkles } from 'lucide-vue-next'
+import { Archive, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, LoaderCircle, RotateCcw, RotateCw, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import { api } from './api'
 import { accept, announce, ask, error, pending, question, run, scan, snapshot, syncFailed } from './store'
 import { bytes, delta, stamp, t } from './display'
@@ -11,7 +11,7 @@ type Group = { files:number; bytes:number; logical:number }
 type Action = 'trial'|'pack'|'restore'
 type Result = { at:number; operation:Action; files:number; before:number; after:number; reductions?:Record<string,number>; skipped:number; ineffective:number; interrupted:boolean; stopped:boolean; refreshed:boolean; saved:boolean; free_change:number|null }
 type Task = {modified:number; groups:Record<string,Group>}
-type Plan = { stamp:string; groups:Record<string,Group>; all_groups:Record<string,Group>; tasks:Record<string,Task>; skipped:number; pending:number; truncated:boolean; history:Result[] }
+type Plan = { stamp:string; page:number; pages:number; groups:Record<string,Group>; all_groups:Record<string,Group>; tasks:Record<string,Task>; skipped:number; pending:number; history:Result[] }
 const props = defineProps<{refreshKey?:number}>()
 defineEmits<{archiveAdvice:[]; navigate:[page:number]}>()
 const plan = shallowRef<Plan>()
@@ -33,12 +33,23 @@ const scopedTasks = computed(()=>byTask.value.filter(row=>taskIds.value.includes
 function resetTasks() {
   taskIds.value=[]
   taskLimit.value=12
-  if(!taskOnly.value)limitTasks.value=false
   result.value=undefined
 }
 const progress = ref([0,0] as [number,number])
 const mode = ref<Action>()
 const stopping=ref(false)
+let started = 0
+const verifying = computed(() => progress.value[0] >= progress.value[1] || !!result.value)
+const remaining = computed(() => {
+  const [done,total] = progress.value
+  if (stopping.value || verifying.value || done<5) return ''
+  const elapsed = (performance.now()-started)/1000
+  if (elapsed<4) return ''
+  const seconds = Math.ceil(elapsed * (total-done) / done)
+  if (seconds<60) return t('预计剩余不到 1 分钟','Under a minute left')
+  const minutes = Math.ceil(seconds/60)
+  return t('约剩 '+minutes+' 分钟','About '+minutes+' min left')
+})
 async function stop() {
   stopping.value=true
   try {await invoke('stop_archive')} catch(e) {error.value=String(e);stopping.value=false}
@@ -53,47 +64,60 @@ const captions = computed<Record<string,[string,string]>>(() => ({
   archived:[t('Codex · 已归档会话','Codex · Archived conversations'),t('含会话正文，建议先退出 Codex。活跃会话始终排除。','Contains chat text. Quit Codex first. Active chats are excluded.')],
 }))
 const rows = computed(() => Object.entries(plan.value?.groups ?? {}).sort(([,a],[,b])=>b.bytes-a.bytes))
-const all = computed(() => Object.values(plan.value?.all_groups ?? {}).reduce((a,g)=>({files:a.files+g.files,bytes:a.bytes+g.bytes}),{files:0,bytes:0}))
+const sum = (groups:Group[]) => groups.reduce((a,g)=>({
+  files:a.files+g.files, bytes:a.bytes+g.bytes, logical:a.logical+g.logical,
+}),{files:0,bytes:0,logical:0})
+const all = computed(() => sum(Object.values(plan.value?.all_groups ?? {})))
+const available = computed(() => sum(Object.values(plan.value?.groups ?? {})))
 const selected = computed(() => limitTasks.value ? scopedTasks.value.flatMap(row=>row.part)
   : rows.value.filter(([id])=>chosen.value.includes(id)).map(([,g])=>g))
 const total = computed(() => selected.value.reduce((n,g)=>n+g.bytes,0))
 const logical = computed(() => selected.value.reduce((n,g)=>n+g.logical,0))
 const files = computed(() => selected.value.reduce((n,g)=>n+g.files,0))
-const latest = computed(() => result.value ?? (restore.value ? undefined : plan.value?.history[0]))
-const available = computed(() => rows.value.reduce((a,[,g])=>({
-  files:a.files+g.files, bytes:a.bytes+g.bytes, logical:a.logical+g.logical,
-}),{files:0,bytes:0,logical:0}))
+const latest = computed(() => mode.value ? undefined : result.value ?? (restore.value ? undefined : plan.value?.history[0]))
 const stale = ref(false)
+const canRun = computed(() => !!plan.value && !stale.value && !pending.value && !question.value
+  && !!files.value && !plan.value.pending && (!limitTasks.value || taskOnly.value))
 const heading = (a:Action) => a==='trial'?t('试压预计节省','Estimated savings'):a==='restore'?t('还原增加占用','Expansion cost'):t('文件占用减少','Allocation reduced')
 const action = (a:Action) => a==='trial'?t('试压','Trial'):a==='restore'?t('还原','Expand'):t('无损压缩','Compress')
 const count = (n:number) => n.toLocaleString()+t(' 个文件',n===1?' file':' files')
 const savings = (r:Result) => bytes(Math.abs(r.before-r.after))
 const finished = computed(() => snapshot.value?.tasks.filter(f => f.finished_at).length ?? 0)
-let deferred = false
-function load() {
-  if (pending.value || question.value) { deferred=true; return }
-  deferred=false
+const batchLabel = (p:Plan) => t('第 '+p.page+' 批，共 '+p.pages+' 批','Batch '+p.page+' of '+p.pages)
+const preview = (page:number) => invoke<Plan>('archive_preview',{days:days.value,restore:restore.value,page})
+let deferred:number|undefined
+function load(page=1) {
+  if (pending.value || question.value) { deferred=page; return }
+  deferred=undefined
+  const cleared = chosen.value.length>0 && plan.value?.page!==page
   stale.value=false
   chosen.value=[]
+  limitTasks.value=false
   resetTasks()
-  result.value=undefined
   plan.value=undefined
   void run('archive-preview',async () => {
-    plan.value=await invoke<Plan>('archive_preview',{days:days.value,restore:restore.value})
+    plan.value=await preview(page)
+    if(cleared) announce(t('已清空上一批的勾选。请核对本批文件。','Previous selections cleared. Review this batch.'))
   })
 }
-watch([pending,question],()=>{if(deferred) load()})
+function turnBatch(offset:-1|1) {
+  const current=plan.value
+  if (!current || pending.value || question.value) return
+  const page=current.page+offset
+  if (page>=1 && page<=current.pages) load(page)
+}
+watch([pending,question],()=>{if(deferred) load(deferred)})
 watch(()=>props.refreshKey,()=>{
   if(chosen.value.length) {
     announce(t('已保留勾选。重新分析会清空选择。','Selection kept. Analyzing again will clear it.'))
-  } else load()
+  } else load(plan.value?.page)
 })
 watch(()=>scan.value?.id,()=>{
   // In-app compression reads its own fresh plan. An external scan must never
   // silently carry a previous selection over to a different group of files.
   if(pending.value==='archive') return
   if(chosen.value.length) stale.value=true
-  else if(plan.value) load()
+  else if(plan.value) load(plan.value.page)
 })
 function change(tab:boolean) {
   if (tab!==restore.value && !pending.value) {restore.value=tab; load()}
@@ -102,19 +126,24 @@ let removeListener: (()=>void)|undefined
 let gone=false
 onMounted(async () => {
   load()
-  const stop=await listen<[number,number]>('afterrun-archive-progress',e=>{progress.value=e.payload})
+  const stop=await listen<[number,number]>('afterrun-archive-progress',e=>{
+    if(!mode.value) return
+    if(!e.payload[0]) started=performance.now()
+    progress.value=e.payload
+  })
   if(gone)stop()
   else removeListener=stop
 })
 onUnmounted(()=>{gone=true;removeListener?.()})
 async function execute(operation:Action) {
   const current=plan.value
-  if (!current || stale.value || pending.value || !files.value || current.pending) return
+  if (!current || !canRun.value) return
   const tasks=limitTasks.value ? scopedTasks.value.map(row=>row.id) : []
   if(limitTasks.value && !tasks.length) return
   const groups=chosen.value.filter(key=>!limitTasks.value || tasks.some(id=>current.tasks[id]?.groups[key]))
   const sensitive=groups.some(g=>['archived','transcripts','chunks'].includes(g))
-  const summary=groups.map(k=>captions.value[k]?.[0]).join(' · ')+'\n'+count(files.value)+' · '+bytes(total.value)
+  const summary=groups.map(k=>captions.value[k]?.[0]).join(' · ')+'\n'
+    +(current.pages>1?batchLabel(current)+' · ':'')+count(files.value)+' · '+bytes(total.value)
     +(tasks.length?' · '+t(tasks.length+' 个指定任务',tasks.length+' selected tasks'):'')
     +(sensitive?'\n'+t('所选资料包含会话正文。请先退出相关工具，确认保留可用备份。','Includes conversation text. Quit the source tool first and keep a separate backup.'):'')
   const detail=operation==='trial'?t('仅在私有临时目录创建、校验和移除压缩副本。不会替换原件，也不会释放空间。','Private copies are compressed, checked and removed. No originals change and no space is reclaimed.')
@@ -124,21 +153,25 @@ async function execute(operation:Action) {
     description:summary+'\n\n'+detail+'\n'+t('仅在本机读取内容，不发送给模型。请保持应用运行。','Contents stay on this Mac. Keep AfterRun running.'),
     confirm:action(operation),caution:operation!=='trial',
   }))return
+  if (plan.value!==current || !canRun.value) return
+  started=performance.now()
   progress.value=[0,files.value]
   stopping.value=false
   mode.value=operation
   await run('archive',async()=>{
     result.value=undefined
-    const request={stamp:current.stamp,days:days.value,groups,tasks,operation,confirm:true}
+    const request={stamp:current.stamp,page:current.page,days:days.value,groups,tasks,operation,confirm:true}
     const response=await invoke<Result>('archive_run',{request})
     result.value=response
     if(operation!=='trial'){
       chosen.value=[]
       taskIds.value=[]
+      taskLimit.value=12
       limitTasks.value=false
       plan.value=undefined
       try{ accept(await api.state()) }catch{ syncFailed.value=true }
-      plan.value=await invoke<Plan>('archive_preview',{days:days.value,restore:restore.value})
+      plan.value=await preview(1)
+      if(current.page>1) announce(t('清单已更新，已回到第 1 批。','Inventory refreshed. Back at batch 1.'))
     }
   })
   mode.value=undefined
@@ -152,10 +185,10 @@ async function execute(operation:Action) {
         <button :aria-pressed="!restore" :disabled="!!pending" @click="change(false)">{{ t('压缩归档','Compress') }}</button>
         <button :aria-pressed="restore" :disabled="!!pending" @click="change(true)">{{ t('还原文件','Expand') }}</button>
       </div>
-      <select v-if="!restore" class="end" :aria-label="t('闲置时间','Idle time')" :disabled="!!pending" v-model.number="days" @change="load">
+      <select v-if="!restore" class="end" :aria-label="t('闲置时间','Idle time')" :disabled="!!pending" v-model.number="days" @change="load()">
         <option v-for="n in [2,7,14,30]" :key="n" :value="n">{{ t(n+' 天未改动','Unchanged for '+n+' days') }}</option>
       </select>
-      <button :class="{end:restore}" :disabled="!!pending" @click="load"><RotateCw :class="{spin:pending==='archive-preview'}"/>{{t('重新分析','Analyze again')}}</button>
+      <button :class="{end:restore}" :disabled="!!pending" @click="load(plan?.page)"><RotateCw :class="{spin:pending==='archive-preview'}"/>{{t('重新分析','Analyze again')}}</button>
     </div>
     <div class="panel hero">
       <div class="inline">
@@ -165,10 +198,10 @@ async function execute(operation:Action) {
         </div>
         <button v-if="!restore && scan" :disabled="!!pending" @click="$emit('archiveAdvice')"><Sparkles/>{{t('AI 排序','AI priorities')}}</button>
       </div>
-      <div class="numbers" v-if="restore && plan && !latest && available.files">
-        <div><small>{{t('可还原','Ready to expand')}}</small><strong>{{count(available.files)}}</strong></div>
-        <div><small>{{t('当前占用','Allocated now')}}</small><strong>{{bytes(available.bytes)}}</strong></div>
-        <div><small>{{t('还原后逻辑大小','Uncompressed size')}}</small><strong>{{bytes(available.logical)}}</strong></div>
+      <div class="numbers" v-if="restore && plan && all.files">
+        <div><small>{{t('全部可还原','All eligible files')}}</small><strong>{{count(all.files)}}</strong></div>
+        <div><small>{{t('当前总占用','Total allocated')}}</small><strong>{{bytes(all.bytes)}}</strong></div>
+        <div><small>{{t('还原后逻辑大小','Uncompressed size')}}</small><strong>{{bytes(all.logical)}}</strong></div>
       </div>
       <div v-if="latest" class="receipt">
         <strong>{{result?t('本次','Current · '):t('上次','Last · ')}}{{action(latest.operation)}}</strong>
@@ -194,17 +227,23 @@ async function execute(operation:Action) {
       <p v-if="latest && latest.operation!=='trial' && (!latest.saved || (latest.files>0 && !latest.refreshed))" class="warning">{{t('记录或扫描未完成，请重新扫描核对。','Recording or rescan incomplete. Rescan to verify.')}}</p>
     </div>
     <p v-if="stale" class="inline warning" role="status"><CircleAlert/>{{t('扫描记录已更新。请重新分析，再核对要处理的文件。','The scan changed. Analyze again and review the new files.')}}</p>
-    <div v-if="mode" class="working">
-      <strong class="inline"><LoaderCircle class="spin"/>{{action(mode)}} · {{progress[0]}} / {{progress[1]}} {{progress[0]===progress[1]?t('正在更新清单','Refreshing inventory'):''}}</strong>
-      <button v-if="progress[0]<progress[1]" :disabled="stopping" @click="stop">{{stopping?t('处理完当前文件后停止…','Stopping after this file…'):t('停止处理','Stop')}}</button>
-      <progress :value="progress[0]" :max="progress[1]"/>
-    </div>
     <div v-if="plan && rows.length">
       <div class="section-title">
         <h2>{{restore?t('选择要还原的类别','Choose categories to expand'):t('按类别核对','Review by category')}}</h2>
-        <small>{{plan.truncated?t('本批 ','Batch '):''}}{{count(available.files)}} · {{bytes(available.bytes)}}</small>
+        <small>{{t('本批 ','This batch · ')}}{{count(available.files)}} · {{bytes(available.bytes)}}</small>
       </div>
-      <p v-if="plan.truncated" class="batch">{{t('总候选 ','All candidates ')}}{{count(all.files)}} · {{bytes(all.bytes)}} · {{t('每批最多 2,000 个，按类别优先列出大文件。仅处理本批勾选项。','Up to 2,000 per batch, largest first in each category. Only this batch is selectable.')}}</p>
+      <div v-if="plan.pages>1" class="batch">
+        <div class="inline pager">
+          <span v-if="!restore" class="grow">{{t('全部候选 ','All candidates · ')}}{{count(all.files)}} · {{bytes(all.bytes)}}</span>
+          <span v-else class="grow">{{t('本批还原后 ','This batch expanded · ')}}{{bytes(available.logical)}}</span>
+          <div class="inline">
+            <button :disabled="!!pending || plan.page<=1" @click="turnBatch(-1)"><ChevronLeft/>{{t('上一批','Previous')}}</button>
+            <strong aria-live="polite">{{batchLabel(plan)}}</strong>
+            <button :disabled="!!pending || plan.page>=plan.pages" @click="turnBatch(1)">{{t('下一批','Next')}}<ChevronRight/></button>
+          </div>
+        </div>
+        <small>{{t('每批最多 2,000 个文件。同一任务可能跨批，切换批次会清空勾选。','Up to 2,000 files per batch. A task can span batches. Switching clears selections.')}}</small>
+      </div>
       <div class="panel list">
         <label class="row" v-for="[id,row] in rows" :key="id">
           <input type="checkbox" :value="id" :disabled="!!pending || (limitTasks && codex(id))" v-model="chosen" @change="resetTasks">
@@ -212,10 +251,11 @@ async function execute(operation:Action) {
           <span class="right"><b>{{bytes(row.bytes)}}</b><small>{{count(row.files)}}</small></span>
         </label>
       </div>
-      <div v-if="taskOnly" class="panel list task-picker">
+      <div v-if="taskOnly || limitTasks" class="panel list task-picker">
         <label class="row"><input type="checkbox" v-model="limitTasks" :disabled="!!pending" @change="resetTasks">
           <span class="item-text"><strong>{{t('仅处理指定的 Antigravity 任务','Limit to selected Antigravity tasks')}}</strong>
-            <small>{{t('共 '+byTask.length+' 个任务。编号仅供本机核对，时间取库与候选文件中较晚的修改时间。',byTask.length+' tasks. Local IDs, latest database or candidate modification.')}}</small>
+            <small>{{t('本批 '+byTask.length+' 个任务。编号仅供本机核对，时间取数据库与候选文件中较晚的修改时间。','Tasks in this batch · '+byTask.length+'. Local IDs and latest database or candidate modification times.')}}</small>
+            <small v-if="limitTasks">{{t('仅处理本批勾选的任务。取消任务限制后才能选择 Codex。','Only checked tasks in this batch. Turn off the task limit to select Codex.')}}</small>
           </span>
         </label>
         <template v-if="limitTasks">
@@ -240,13 +280,23 @@ async function execute(operation:Action) {
     </details>
   </section>
   <footer class="action-bar">
-    <div class="grow"><strong>{{t('已选 ','Selected ')}}{{count(files)}} · {{bytes(total)}}</strong>
-      <small>{{restore?t('还原后逻辑大小 ','Expanded size ')+bytes(logical):t('候选占用不等于可释放容量','Selected size is not the amount saved')}}</small>
+    <div v-if="mode" class="working">
+      <strong class="inline"><LoaderCircle class="spin"/>{{action(mode)}} · {{progress[0]}} / {{progress[1]}}</strong>
+      <span v-if="verifying" role="status">{{t('正在复核','Verifying')}}</span>
+      <span v-else-if="remaining">{{remaining}}</span>
+      <button v-if="!verifying" class="end" :disabled="stopping" @click="stop">{{stopping?t('处理完当前文件后停止…','Stopping after this file…'):t('停止处理','Stop')}}</button>
+      <progress v-if="verifying" :aria-label="t('正在复核','Verifying')"/>
+      <progress v-else :value="progress[0]" :max="progress[1]" :aria-label="action(mode)"/>
     </div>
-    <button v-if="!restore" :disabled="stale || !!pending || !files || !!plan?.pending" @click="execute('trial')">{{t('先试压','Try first')}}</button>
-    <button class="primary" :disabled="stale || !!pending || !files || !!plan?.pending" @click="execute(restore?'restore':'pack')">
-      <RotateCcw v-if="restore"/><Archive v-else/>{{restore?t('还原所选','Expand selected'):t('压缩所选','Compress selected')}}
-    </button>
+    <template v-else>
+      <div class="grow"><strong>{{t('本批已选 ','Selected here · ')}}{{count(files)}} · {{bytes(total)}}</strong>
+        <small>{{restore?t('还原后逻辑大小 ','Expanded size ')+bytes(logical):t('候选占用不等于可释放容量','Selected size is not the amount saved')}}</small>
+      </div>
+      <button v-if="!restore" :disabled="!canRun" @click="execute('trial')">{{t('先试压','Try first')}}</button>
+      <button class="primary" :disabled="!canRun" @click="execute(restore?'restore':'pack')">
+        <RotateCcw v-if="restore"/><Archive v-else/>{{restore?t('还原所选','Expand selected'):t('压缩所选','Compress selected')}}
+      </button>
+    </template>
   </footer>
 </template>
 
@@ -265,15 +315,22 @@ async function execute(operation:Action) {
 .list { padding:0 16px }
 .task-picker { margin-top:12px; max-height:310px; overflow:auto }
 .batch { margin-bottom:10px; font-size:12px; line-height:1.5 }
+.pager,.section-title { flex-wrap:wrap }
+.pager { margin-bottom:5px }
+.pager .grow { flex:1 0 auto }
+.pager strong { font-weight:550; font-variant-numeric:tabular-nums }
+.pager button { padding-inline:8px }
 .row { padding:13px 0; gap:12px }
 .right { text-align:right }
 .right small { display:block }
 .policy { margin-top:17px; font-size:12px }
 .policy svg { width:15px; height:15px; margin-right:6px; vertical-align:-3px; color:var(--green) }
-.working { display:flex; align-items:center;flex-wrap:wrap;justify-content:space-between }
-.working,.zero,.past { margin-top:17px }
+.working { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px; width:100%; font-variant-numeric:tabular-nums }
+.working span { color:var(--dim); font-size:12px }
+.working svg { width:16px; height:16px }
+.zero,.past { margin-top:17px }
 .zero svg { width:18px }
-progress { width:100%; height:8px; margin-top:7px }
+progress { width:100%; height:8px }
 .tasks { display:flex; padding-inline:0; margin-top:7px }
 .past summary { font-weight:600 }
 @media(max-width:920px){ .numbers strong { font-size:14px } .hero {padding:13px} }

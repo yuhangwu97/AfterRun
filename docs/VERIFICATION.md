@@ -2,6 +2,12 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.8.1 · Large archive batches
+
+- Opened a disposable profile containing 2,003 synthetic transcript chunks with the packaged CLI. The first and second batches contained 2,000 and 3 files. A trial pairing the first batch with the second batch's stamp was refused. Only the second batch was compressed. Expanding those three files restored their allocation and left no pending exchange or expansion candidates.
+- In the app installed from the arm64 DMG, selected a category on the first batch, advanced to the second and returned. The selection was cleared, the notification appeared and the action bar showed zero selected both ways. Inspected the expansion preview against the ledger without expanding the user's files.
+- Rust formatting, release Clippy with warnings denied, Vue type checking, production packaging, SHA-256 checks and ad-hoc signature verification passed. The installed application matched the mounted image. The active executable was mapped from Applications.
+
 ## 0.8.0 · Diagnosis, task archives and savings
 
 - Opened Storage Diagnosis from the menu bar on the installed arm64 build. Inspected the combined view and tool filters, expanded the Antigravity breakdown at 830 × 600, and opened the seven-day ranking preview. A temporary local model received category totals only. The app rejected an incomplete ranking and accepted a complete one.

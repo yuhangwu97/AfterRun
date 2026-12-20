@@ -49,6 +49,9 @@ enum Command {
     ArchivePreview {
         #[arg(long, default_value_t = 7)]
         days: u32,
+        /// One-based batch number. Read the returned page and pages before selecting.
+        #[arg(long, default_value_t = 1)]
+        page: usize,
         #[arg(long)]
         restore: bool,
     },
@@ -56,6 +59,9 @@ enum Command {
     Archive {
         #[arg(long)]
         stamp: String,
+        /// Use the same batch number as the confirmed preview.
+        #[arg(long, default_value_t = 1)]
+        page: usize,
         #[arg(long, default_value_t = 7)]
         days: u32,
         #[arg(long = "group", required = true)]
@@ -338,9 +344,14 @@ fn main() -> Result<()> {
     match args.command {
         Command::Scan => print(e.scan()?),
         Command::Diagnose => print(afterrun_core::diagnosis::report(&e)?),
-        Command::ArchivePreview { days, restore } => print(e.archive_preview(days, restore)?),
+        Command::ArchivePreview {
+            days,
+            restore,
+            page,
+        } => print(e.archive_preview_page(days, restore, page)?),
         Command::Archive {
             stamp,
+            page,
             days,
             groups,
             tasks,
@@ -349,6 +360,7 @@ fn main() -> Result<()> {
         } => print(e.archive_run(
             afterrun_core::archive::Request {
                 stamp,
+                page,
                 days,
                 groups,
                 tasks,

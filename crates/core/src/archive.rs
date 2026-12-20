@@ -59,6 +59,8 @@ pub struct TaskBatch {
 #[derive(Serialize)]
 pub struct Preview {
     pub stamp: String,
+    pub page: usize,
+    pub pages: usize,
     pub groups: BTreeMap<String, Group>,
     /// Counts before the batch limit. These are never used for execution.
     pub all_groups: BTreeMap<String, Group>,
@@ -91,12 +93,18 @@ pub struct Outcome {
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub stamp: String,
+    #[serde(default = "first_page")]
+    pub page: usize,
     pub days: u32,
     pub groups: Vec<String>,
     #[serde(default)]
     pub tasks: Vec<String>,
     pub operation: String,
     pub confirm: bool,
+}
+
+fn first_page() -> usize {
+    1
 }
 
 fn ledger(data: &Path) -> Result<Connection> {
@@ -212,6 +220,7 @@ pub(super) fn matches_group(group: &str, relative: &Path) -> bool {
 
 struct Item {
     file: Candidate,
+    cut: i64,
     /// The companion's identity is checked again before each exchange.
     companion: Option<(PathBuf, u64, i64, i64)>,
     task: Option<String>,
@@ -274,6 +283,7 @@ impl Collector<'_> {
         file.id = scan::fingerprint(&file, m.mode(), m.ctime(), m.ctime_nsec());
         self.items.push(Item {
             file,
+            cut: self.cut,
             companion: companion.cloned(),
             task: companion.map(|(path, ..)| {
                 let id = Sha256::digest(path.as_os_str().as_bytes());
@@ -322,10 +332,7 @@ impl Collector<'_> {
             let task = root.join(id);
             let before = self.items.len();
             let db = (conversation, m.ino(), m.mtime(), m.mtime_nsec());
-            if dir(self.home, &task)
-                .and_then(|folder| self.walk(&task, &task, &db, folder, 0))
-                .is_err()
-            {
+            if self.collect_task(&task, &db).is_err() {
                 self.items.truncate(before);
                 self.skipped += 1;
             }
@@ -333,65 +340,83 @@ impl Collector<'_> {
         Ok(())
     }
 
-    fn walk(
-        &mut self,
-        task: &Path,
-        path: &Path,
-        db: &(PathBuf, u64, i64, i64),
-        folder: File,
-        depth: usize,
-    ) -> Result<()> {
-        ensure!(depth < 25, CHANGED);
-        let meta = folder.metadata()?;
-        ensure!(
-            meta.dev() == self.device
-                && meta.uid() == unsafe { libc::geteuid() }
-                && meta.mode() & 0o022 == 0
-                && !scan::protected(folder.as_raw_fd()),
-            CHANGED
-        );
-        let fd = folder.as_raw_fd();
-        let mut files = scan::Listing::new(folder)?;
-        while let Some(name) = files.next()? {
-            if matches!(name.to_bytes(), b"." | b"..") {
-                continue;
-            }
-            let stat = scan::stat_child(fd, name)?;
-            let entry = path.join(OsStr::from_bytes(name.to_bytes()));
-            ensure!(stat.st_dev as u64 == self.device, CHANGED);
-            match stat.st_mode & libc::S_IFMT {
-                libc::S_IFDIR => {
-                    self.walk(task, &entry, db, scan::child_dir(fd, name)?, depth + 1)?
-                }
-                libc::S_IFREG => {
-                    ensure!(stat.st_mtime <= self.cut, CHANGED);
-                    if stat.st_size < SMALL as i64 {
+    fn collect_task(&mut self, task: &Path, db: &(PathBuf, u64, i64, i64)) -> Result<()> {
+        walk_idle_task(
+            task,
+            dir(self.home, task)?,
+            self.device,
+            self.cut,
+            0,
+            &mut |entry, ino| {
+                for group in ["logs", "outputs", "transcripts", "chunks"] {
+                    if !self.history_allowed && matches!(group, "transcripts" | "chunks") {
                         continue;
                     }
-                    for group in ["logs", "outputs", "transcripts", "chunks"] {
-                        if !self.history_allowed && matches!(group, "transcripts" | "chunks") {
-                            continue;
-                        }
-                        if matches_group(group, entry.strip_prefix(task)?) {
-                            let m = entry.symlink_metadata()?;
-                            if m.ino() == stat.st_ino {
-                                let group = if m.len() < MIN && matches!(group, "logs" | "outputs")
-                                {
-                                    "small"
-                                } else {
-                                    group
-                                };
-                                self.add(group, &entry, &m, Some(db))
-                            }
-                            break;
-                        }
+                    if matches_group(group, entry.strip_prefix(task)?) {
+                        let m = entry.symlink_metadata()?;
+                        ensure!(m.ino() == ino && idle(&m, self.cut), CHANGED);
+                        let group = if m.len() < MIN && matches!(group, "logs" | "outputs") {
+                            "small"
+                        } else {
+                            group
+                        };
+                        self.add(group, entry, &m, Some(db));
+                        break;
                     }
                 }
-                _ => (),
-            }
-        }
-        Ok(())
+                Ok(())
+            },
+        )
     }
+}
+
+// The same metadata walk guards discovery and the final exchange. A task
+// may resume writing a small step file before its companion database changes.
+fn walk_idle_task(
+    path: &Path,
+    folder: File,
+    device: u64,
+    cut: i64,
+    depth: usize,
+    visit: &mut impl FnMut(&Path, u64) -> Result<()>,
+) -> Result<()> {
+    ensure!(depth < 25, CHANGED);
+    let meta = folder.metadata()?;
+    ensure!(
+        meta.dev() == device
+            && meta.uid() == unsafe { libc::geteuid() }
+            && meta.mode() & 0o022 == 0
+            && !scan::protected(folder.as_raw_fd()),
+        CHANGED
+    );
+    let fd = folder.as_raw_fd();
+    let mut files = scan::Listing::new(folder)?;
+    while let Some(name) = files.next()? {
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let stat = scan::stat_child(fd, name)?;
+        let entry = path.join(OsStr::from_bytes(name.to_bytes()));
+        ensure!(stat.st_dev as u64 == device, CHANGED);
+        match stat.st_mode & libc::S_IFMT {
+            libc::S_IFDIR => walk_idle_task(
+                &entry,
+                scan::child_dir(fd, name)?,
+                device,
+                cut,
+                depth + 1,
+                visit,
+            )?,
+            libc::S_IFREG => {
+                ensure!(stat.st_mtime <= cut, CHANGED);
+                if stat.st_size >= SMALL as i64 {
+                    visit(&entry, stat.st_ino)?;
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(())
 }
 
 impl Engine {
@@ -403,7 +428,14 @@ impl Engine {
             .map(|&(_, before, after)| (before, after)))
     }
 
-    fn collect_archive(&self, days: u32, restore: bool, at: i64) -> Result<(Preview, Vec<Item>)> {
+    fn collect_archive(
+        &self,
+        days: u32,
+        restore: bool,
+        at: i64,
+        page: usize,
+    ) -> Result<(Preview, Vec<Item>)> {
+        ensure!(page > 0, "Batch numbers start at 1");
         ensure!(
             matches!(days, 2 | 7 | 14 | 30),
             "Choose 2, 7, 14 or 30 days"
@@ -460,7 +492,9 @@ impl Engine {
                 .or_default()
                 .add(&item.file);
         }
-        let truncated = walker.items.len() > MAX_FILES;
+        let pages = walker.items.len().div_ceil(MAX_FILES).max(1);
+        let page = page.min(pages);
+        let truncated = pages > 1;
         if truncated {
             // One very large set of shards must not crowd out all other
             // categories. Within each category retain largest items first.
@@ -477,12 +511,13 @@ impl Engine {
             ranked.sort_by_key(|(n, _)| *n);
             walker.items = ranked
                 .into_iter()
+                .skip((page - 1) * MAX_FILES)
                 .take(MAX_FILES)
                 .map(|(_, item)| item)
                 .collect();
         }
         let mut hash = Sha256::new();
-        hash.update(format!("archive-v2/{days}/{at}/{restore}/"));
+        hash.update(format!("archive-v3/{days}/{at}/{restore}/{page}/{pages}/"));
         let mut groups = BTreeMap::<String, Group>::new();
         let mut tasks = BTreeMap::<String, TaskBatch>::new();
         for item in &walker.items {
@@ -515,6 +550,8 @@ impl Engine {
         Ok((
             Preview {
                 stamp: format!("{at}-{:x}", hash.finalize()),
+                page,
+                pages,
                 groups,
                 all_groups,
                 tasks,
@@ -528,8 +565,12 @@ impl Engine {
     }
 
     pub fn archive_preview(&self, days: u32, restore: bool) -> Result<Preview> {
+        self.archive_preview_page(days, restore, 1)
+    }
+
+    pub fn archive_preview_page(&self, days: u32, restore: bool, page: usize) -> Result<Preview> {
         Ok(self
-            .collect_archive(days, restore, Utc::now().timestamp())?
+            .collect_archive(days, restore, Utc::now().timestamp(), page)?
             .0)
     }
 
@@ -551,9 +592,10 @@ impl Engine {
             .context(CHANGED)?;
         let at = Utc::now().timestamp();
         ensure!((0..=900).contains(&at.saturating_sub(time)), CHANGED);
-        let (preview, items) = self.collect_archive(req.days, restore, time)?;
+        let (preview, items) = self.collect_archive(req.days, restore, time, req.page)?;
         ensure!(
-            req.stamp == preview.stamp
+            req.page == preview.page
+                && req.stamp == preview.stamp
                 && !req.groups.is_empty()
                 && (req.tasks.is_empty()
                     || (req.groups.iter().all(|k| is_task_group(k))
@@ -728,6 +770,21 @@ fn unchanged(home: &Path, item: &Item, src: &File, exchanging: bool) -> Result<F
         CHANGED
     );
     if let Some((db, ino, t, n)) = &item.companion {
+        if exchanging {
+            let task = home
+                .join(AG)
+                .join("brain")
+                .join(db.file_stem().context(CHANGED)?);
+            ensure!(path.starts_with(&task), CHANGED);
+            walk_idle_task(
+                &task,
+                dir(home, &task)?,
+                item.file.dev,
+                item.cut,
+                0,
+                &mut |_, _| Ok(()),
+            )?;
+        }
         let held = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK | libc::O_EVTONLY)
