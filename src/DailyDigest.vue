@@ -5,10 +5,11 @@ import {
   ArrowRight, CalendarDays, ChevronLeft, ChevronRight, FolderOpen, RotateCw, ShieldCheck,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { accept, announce, ask, pending, rescan, run, scan, snapshot } from './store'
+import { accept, announce, ask, pending, question, rescan, run, scan, snapshot } from './store'
 import { bytes, color, delta, stamp, t, toolName } from './display'
 import { checkupDay, importedUsage, localDay, reportDays, storageDay, type DigestReport } from './digest'
 
+const props = defineProps<{ refreshKey?: number }>()
 defineEmits<{ navigate: [index: number]; imports: [] }>()
 const report = shallowRef<DigestReport>()
 const showText = ref(false)
@@ -109,18 +110,26 @@ function load(action: 'read' | 'capture' | 'clear' = 'read', refresh = false) {
   })
 }
 let timer = 0
-let deferred = false
+let deferred: 'report' | 'snapshot' | undefined
+function requestReport(refresh = false) {
+  if (refresh || !deferred) deferred = refresh ? 'snapshot' : 'report'
+  if (pending.value || question.value) return
+  const readState = deferred === 'snapshot'
+  deferred = undefined
+  void load('read', readState)
+}
 onMounted(() => {
   timer = window.setInterval(tick, 60_000)
-  deferred = !!pending.value
-  if (!deferred) void load()
+  requestReport()
 })
 onUnmounted(() => window.clearInterval(timer))
-watch(pending, busy => {
-  if (deferred && !busy) {
-    deferred = false
-    void load()
-  }
+watch([pending, question], () => {
+  if (deferred) requestReport()
+})
+watch(() => props.refreshKey, () => requestReport(true))
+watch(() => scan.value?.id, () => {
+  // A manual refresh already reads the digest immediately after accepting the scan.
+  if (pending.value !== 'digest-read') requestReport()
 })
 watch(snapshot, tick)
 watch(days, values => {

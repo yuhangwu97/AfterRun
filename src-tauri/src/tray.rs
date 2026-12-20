@@ -133,12 +133,18 @@ struct Rows {
     stamp: String,
     storage: String,
     free: String,
+    archive: String,
     alerts: Vec<String>,
     tasks: String,
 }
 
 impl Rows {
-    fn from_snapshot(s: &Snapshot, alerts: &Alerts, today: NaiveDate) -> Self {
+    fn from_snapshot(
+        s: &Snapshot,
+        alerts: &Alerts,
+        today: NaiveDate,
+        change: Option<(u64, u64)>,
+    ) -> Self {
         let zh = s.settings.language == "zh";
         let active = s.tasks.iter().filter(|t| t.finished_at.is_none()).count();
         let ended = s
@@ -149,6 +155,25 @@ impl Rows {
             .count();
         let mut rows = Self {
             zh,
+            archive: match change {
+                Some((before, after)) if before > after => {
+                    let amount = size(before - after);
+                    if zh {
+                        format!("上次压缩 −{amount}")
+                    } else {
+                        format!("Last compression −{amount}")
+                    }
+                }
+                Some((before, after)) if after > before => {
+                    let amount = size(after - before);
+                    if zh {
+                        format!("上次还原 +{amount}")
+                    } else {
+                        format!("Last expansion +{amount}")
+                    }
+                }
+                _ => String::new(),
+            },
             tasks: if zh {
                 format!("任务临时区    进行中 {active} · 今日结束 {ended}")
             } else {
@@ -230,7 +255,14 @@ impl Rows {
         menu.text("scan", t("立即扫描", "Scan now"))
             .separator()
             .text("daily", t("AI 开发日报", "AI daily report"))
-            .text("archive", t("智能归档", "Smart archive"))
+            .text(
+                "archive",
+                format!(
+                    "{}{}",
+                    t("智能归档", "Smart archive"),
+                    suffix(&self.archive)
+                ),
+            )
             .text("insights", t("智能分析", "AI insights"))
             .text(
                 "tasks",
@@ -287,7 +319,7 @@ pub(super) fn install(app: &AppHandle, cfg: &Settings) -> tauri::Result<()> {
 // timestamps there, so terminal and MCP completions also reach a hidden app.
 struct Watch {
     data: PathBuf,
-    times: [Option<SystemTime>; 4],
+    times: [Option<SystemTime>; 6],
     day: NaiveDate,
     notifications: bool,
     finished: BTreeMap<String, i64>,
@@ -297,12 +329,14 @@ struct Watch {
 
 static LAST: Mutex<Option<Watch>> = Mutex::new(None);
 
-fn modified(data: &Path) -> [Option<SystemTime>; 4] {
+fn modified(data: &Path) -> [Option<SystemTime>; 6] {
     [
         "tasks.sqlite3",
         "state.sqlite3",
         "tasks.sqlite3-wal",
         "state.sqlite3-wal",
+        "archives.sqlite3",
+        "archives.sqlite3-wal",
     ]
     .map(|name| {
         data.join(name)
@@ -397,14 +431,15 @@ pub(super) fn snapshot(
     event: Event<'_>,
 ) -> anyhow::Result<Snapshot> {
     let current = engine.state()?;
-    observe(app, &current, event);
+    observe(app, engine, &current, event);
     Ok(current)
 }
 
-fn observe(app: &AppHandle, s: &Snapshot, event: Event<'_>) {
+fn observe(app: &AppHandle, engine: &Engine, s: &Snapshot, event: Event<'_>) {
     let day = Local::now().date_naive();
     let data = Path::new(&s.home).join("Library/Application Support/AfterRun");
     let alerts = Alerts::from_snapshot(s);
+    let change = engine.latest_archive_change().ok().flatten();
     let current = Watch {
         times: modified(&data),
         data,
@@ -415,7 +450,7 @@ fn observe(app: &AppHandle, s: &Snapshot, event: Event<'_>) {
             .iter()
             .filter_map(|t| t.finished_at.map(|at| (t.id.clone(), at)))
             .collect(),
-        rows: Rows::from_snapshot(s, &alerts, day),
+        rows: Rows::from_snapshot(s, &alerts, day, change),
         alerts,
     };
     let Ok(mut last) = LAST.lock() else { return };
@@ -455,7 +490,8 @@ fn observe(app: &AppHandle, s: &Snapshot, event: Event<'_>) {
 }
 
 pub(super) fn tick(app: &AppHandle, engine: &Engine, event: Event<'_>) {
-    if matches!(event, Event::Refresh) {
+    let refresh = matches!(event, Event::Refresh);
+    if refresh {
         if let Ok(last) = LAST.lock() {
             if last
                 .as_ref()
@@ -467,6 +503,9 @@ pub(super) fn tick(app: &AppHandle, engine: &Engine, event: Event<'_>) {
     }
     // Never turn a tray refresh problem into a failed run or retry a move.
     if let Ok(snapshot) = engine.state() {
-        observe(app, &snapshot, event);
+        observe(app, engine, &snapshot, event);
+        if refresh {
+            let _ = app.emit("afterrun-refresh", ());
+        }
     }
 }

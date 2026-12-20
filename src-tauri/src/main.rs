@@ -15,6 +15,7 @@ use tauri_plugin_autostart::ManagerExt;
 
 type Reply<T> = Result<T, String>;
 static KEEP_RUNNING: AtomicBool = AtomicBool::new(true);
+static UNSAVED_SETTINGS: AtomicBool = AtomicBool::new(false);
 static STOP_ARCHIVE: AtomicBool = AtomicBool::new(false);
 static ARCHIVING: AtomicBool = AtomicBool::new(false);
 struct ArchiveGuard;
@@ -39,6 +40,23 @@ fn locked<T>(f: impl FnOnce(&mut Engine) -> anyhow::Result<T>) -> anyhow::Result
         .lock()
         .map_err(|_| anyhow::anyhow!("Please reopen AfterRun"))?;
     f(&mut Engine::open()?)
+}
+
+#[tauri::command]
+fn settings_draft(dirty: bool) {
+    UNSAVED_SETTINGS.store(dirty, Ordering::Release);
+}
+
+#[tauri::command]
+fn discard_settings_and_quit(app: AppHandle) {
+    if UNSAVED_SETTINGS.swap(false, Ordering::AcqRel) {
+        app.exit(0);
+    }
+}
+
+fn confirm_quit(app: &AppHandle) {
+    show(app);
+    let _ = app.emit("afterrun-confirm-quit", ());
 }
 
 #[tauri::command]
@@ -464,6 +482,8 @@ fn main() {
                 .build(),
         )
         .invoke_handler(tauri::generate_handler![
+            settings_draft,
+            discard_settings_and_quit,
             digest_report,
             archive_preview,
             archive_run,
@@ -534,6 +554,9 @@ fn main() {
                 if KEEP_RUNNING.load(Ordering::Relaxed) {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if UNSAVED_SETTINGS.load(Ordering::Acquire) {
+                    api.prevent_close();
+                    confirm_quit(window.app_handle());
                 }
             }
         })
@@ -545,6 +568,9 @@ fn main() {
                     api.prevent_exit();
                     STOP_ARCHIVE.store(true, Ordering::Release);
                     show(app);
+                } else if UNSAVED_SETTINGS.load(Ordering::Acquire) {
+                    api.prevent_exit();
+                    confirm_quit(app);
                 }
             }
             if let RunEvent::Reopen { .. } = event {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Archive, CalendarDays } from 'lucide-vue-next'
 import DailyDigest from './DailyDigest.vue'
@@ -9,7 +10,7 @@ import {
   RotateCw, ScanLine, Settings2, ShieldCheck, X, CircleAlert, CheckCircle2, ScanSearch, Boxes, Sparkles, Wallet,
 } from 'lucide-vue-next'
 import { api } from './api'
-import { ask, dirty, error, notice, pending, question, refresh, rescan, scan, scanSeconds, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
+import { announce, ask, dirty, error, notice, pending, question, refresh, rescan, scan, scanSeconds, snapshot, syncFailed, useSnapshotSync, reviewTarget } from './store'
 import { stamp, t } from './display'
 import Storage from './Storage.vue'
 import Trends from './Trends.vue'
@@ -70,6 +71,7 @@ const destinations = computed(() => sections.value.flatMap(section => section.it
 const switching = ref(false)
 const blocked = computed(() => !!question.value || (!!pending.value && pending.value !== 'refresh'))
 const page = ref(0)
+const refreshKey = ref(0)
 const startWithCheckup = ref(false)
 const startWithArchive = ref(false)
 const startWithImports = ref(false)
@@ -78,18 +80,38 @@ const syncSnapshot = useSnapshotSync()
 const current = computed(() => pages.value[page.value]!)
 async function navigate(index: number, tool = '', usage = '') {
   switching.value = false
-  if (index === page.value || blocked.value) return
+  if (blocked.value) return false
+  if (index === page.value) return true
   if (dirty.value && !await ask({
     title: t('放弃未保存的偏好？', 'Discard unsaved changes?'),
     description: t('离开后仍使用上次保存的整理规则。', 'Your previously saved rules will stay in effect.'),
     confirm: t('放弃修改', 'Discard changes'), caution: true,
-  })) return
+  })) return false
   reviewTarget.value = index === 0 ? tool : ''
   startWithCheckup.value = index === 5 && tool === 'checkup'
   startWithArchive.value = index === 5 && tool === 'archive'
   startWithImports.value = index === 9 && tool === 'imports'
   startWithUsage.value = index === 0 ? usage : ''
   page.value = index
+  return true
+}
+function trayBlocked() {
+  if (!pending.value && !question.value && !switching.value) return false
+  announce(t('请先完成当前操作，再从菜单栏重试。', 'Finish the current action, then retry from the menu bar.'))
+  return true
+}
+function openFromTray(index: number) {
+  if (!Number.isInteger(index) || !routes[index] || trayBlocked()) return
+  if (index === page.value && (index === 11 || index === 12)) {
+    refreshKey.value++
+    return
+  }
+  syncSnapshot()
+  void navigate(index)
+}
+async function scanFromTray() {
+  if (trayBlocked() || !await navigate(0)) return
+  await rescan()
 }
 function onKey(event: KeyboardEvent) {
   if (!event.metaKey || event.altKey || event.shiftKey || event.ctrlKey || question.value || event.isComposing) return
@@ -107,19 +129,28 @@ function onKey(event: KeyboardEvent) {
   }
 }
 const listeners: Array<() => void> = []
+// Mirror only the existence of a draft. Its contents stay in Preferences.
+watch(dirty, value => {
+  void invoke('settings_draft', { dirty: value }).catch(e => { error.value = String(e) })
+}, { immediate: true })
+async function confirmQuit() {
+  switching.value = false
+  if (trayBlocked()) return
+  if (dirty.value && !await ask({
+    title: t('放弃未保存的偏好并退出？', 'Discard unsaved settings and quit?'),
+    description: t('下次启动仍使用上次保存的设置。', 'Your previously saved settings will be used next time.'),
+    confirm: t('放弃并退出', 'Discard and quit'), caution: true,
+  })) return
+  try { await invoke('discard_settings_and_quit') } catch(e) { error.value = String(e) }
+}
 onMounted(async () => {
   window.addEventListener('keydown', onKey)
   refresh()
   try {
     listeners.push(await api.onRefresh(syncSnapshot))
-    listeners.push(await listen<number>('afterrun-navigate', ({payload}) => {
-      if (Number.isInteger(payload) && routes[payload]) void navigate(payload)
-    }))
-    listeners.push(await api.onTrayScan(() => {
-      if (pending.value || question.value || switching.value) {
-        error.value = t('请先完成当前操作，然后重试扫描。','Finish the current operation, then retry the scan.')
-      } else void rescan()
-    }))
+    listeners.push(await listen('afterrun-confirm-quit', confirmQuit))
+    listeners.push(await listen<number>('afterrun-navigate', ({payload}) => openFromTray(payload)))
+    listeners.push(await api.onTrayScan(scanFromTray))
     listeners.push(await api.onScheduleError(() => {
       syncSnapshot()
       error.value = t('计划任务遇到问题，请查看整理记录并重新扫描。', 'A scheduled task encountered a problem. Check History and scan again.')
@@ -194,7 +225,7 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : {}"
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : page === 11 || page === 12 ? { refreshKey } : {}"
         @navigate="navigate($event)" @imports="navigate(9,'imports')" @archive="navigate(12)" @archive-advice="navigate(5,'archive')"
         @usage="navigate(0, '', $event)"
         @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)"

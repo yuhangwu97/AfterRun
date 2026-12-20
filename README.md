@@ -33,7 +33,7 @@ Eligible categories cover specific Antigravity task logs and step outputs, Codex
 
 Open **AI daily report** from the sidebar or menu bar. Compare storage across common folders, see task finishes and reopenings, and review AfterRun requests alongside [imported tool usage](docs/COSTS.md). Save checkup counts explicitly to compare memories, instructions, skills and MCP declarations over time. The report runs locally without a model call. **Plain text** gives you a summary to copy without file names or paths.
 
-The menu bar shows the latest scan time, tracked and eligible space, free space and task counts. Enable desktop notifications in **Settings** for newly observed task completions, storage warnings and scheduled results. The menu uses saved readings. **Scan now** collects a new one.
+The menu bar shows the latest scan time, tracked and eligible space, free space and task counts. **Smart archive** shows the file size change from the last recorded compression or expansion. Open it to compare this with the change in free space across the volume. **Scan now** opens Storage and starts a fresh scan. Enable desktop notifications in **Settings** for task completions, storage warnings and scheduled results.
 
 ## Meet Agent checkup
 
@@ -59,7 +59,7 @@ Run `afterrun digest` to read local daily activity. The report lists file alloca
 
 ## Build on macOS
 
-**0.7.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
+**0.7.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -75,7 +75,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.7.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.7.1 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 

@@ -344,6 +344,14 @@ impl Collector<'_> {
 }
 
 impl Engine {
+    /// Latest recorded change to file allocation. No preview walk, file reads
+    /// or volume measurements are needed to populate the menu bar.
+    pub fn latest_archive_change(&self) -> Result<Option<(u64, u64)>> {
+        Ok(recent(self)?
+            .first()
+            .map(|&(_, before, after)| (before, after)))
+    }
+
     fn collect_archive(&self, days: u32, restore: bool, at: i64) -> Result<(Preview, Vec<Item>)> {
         ensure!(
             matches!(days, 2 | 7 | 14 | 30),
@@ -476,6 +484,7 @@ impl Engine {
             ..Default::default()
         };
         let len = items.len();
+        let mut completed = Vec::new();
         for (i, item) in items.iter().enumerate() {
             if !progress(i, len) {
                 out.stopped = true;
@@ -490,11 +499,7 @@ impl Engine {
             match transform(&self.home, &stage, &db, item, restore, trial) {
                 Ok(Some(after)) => {
                     out.files += 1;
-                    out.before += item.file.bytes;
-                    out.after += after;
-                    *out.reductions
-                        .entry(item.file.group_id.clone())
-                        .or_default() += item.file.bytes.abs_diff(after);
+                    completed.push((&item.file, after));
                 }
                 Ok(None) => out.ineffective += 1,
                 Err(_) => {
@@ -509,18 +514,28 @@ impl Engine {
         if !out.interrupted && !out.stopped {
             progress(len, len);
         }
+        if !trial && (out.files > 0 || out.interrupted) {
+            let _ = self.store.invalidate();
+            // APFS may still account for the private input copy and the
+            // old extents immediately after unlink. Sample the volume once.
+            std::thread::sleep(std::time::Duration::from_millis(1800));
+            out.refreshed = self.scan().is_ok();
+            out.free_change = scan::capacity(&self.home)
+                .ok()
+                .map(|v| v.0 as i64 - start as i64);
+        }
+        for (file, verified) in completed {
+            let after = if trial {
+                verified.blocks() * 512
+            } else {
+                settled_bytes(&self.home, file, &verified)
+                    .unwrap_or_else(|| verified.blocks() * 512)
+            };
+            out.before += file.bytes;
+            out.after += after;
+            *out.reductions.entry(file.group_id.clone()).or_default() += file.bytes.abs_diff(after);
+        }
         if !trial {
-            if out.files > 0 || out.interrupted {
-                let _ = self.store.invalidate();
-                // APFS may still account for the private input copy and the
-                // old extents immediately after unlink. Sample only once,
-                // after a fixed settling interval and a complete rescan.
-                std::thread::sleep(std::time::Duration::from_millis(1800));
-                out.refreshed = self.scan().is_ok();
-                out.free_change = scan::capacity(&self.home)
-                    .ok()
-                    .map(|v| v.0 as i64 - start as i64);
-            }
             out.saved = true;
             out.saved = db
                 .execute(
@@ -626,6 +641,28 @@ fn unchanged(home: &Path, item: &Item, src: &File, exchanging: bool) -> Result<F
     Ok(folder)
 }
 
+// Closing a compressed fork can change its block count even after fsync.
+// Re-read metadata only. If another process replaced or edited the file,
+// the original measurement from the verified descriptor still stands.
+fn settled_bytes(home: &Path, file: &Candidate, verified: &fs::Metadata) -> Option<u64> {
+    let path = Path::new(&file.path);
+    let parent = dir(home, path.parent()?).ok()?;
+    let name = CString::new(path.file_name()?.as_bytes()).ok()?;
+    let s = scan::stat_child(parent.as_raw_fd(), &name).ok()?;
+    (s.st_dev as u64 == verified.dev()
+        && s.st_ino == verified.ino()
+        && s.st_nlink == 1
+        && u32::from(s.st_mode) == verified.mode()
+        && s.st_flags == verified.st_flags()
+        && s.st_size as u64 == verified.len()
+        && s.st_mtime == verified.mtime()
+        && s.st_mtime_nsec == verified.mtime_nsec()
+        && s.st_ctime == verified.ctime()
+        && s.st_ctime_nsec == verified.ctime_nsec()
+        && s.st_blocks >= 0)
+        .then(|| (s.st_blocks as u64).saturating_mul(512))
+}
+
 // ditto only sees UUIDs inside our private directory, never a user path.
 // The source is copied from an exclusively pinned, no-follow descriptor.
 fn transform(
@@ -635,7 +672,7 @@ fn transform(
     item: &Item,
     restore: bool,
     trial: bool,
-) -> Result<Option<u64>> {
+) -> Result<Option<fs::Metadata>> {
     let f = &item.file;
     let path = Path::new(&f.path);
     let source = cleanup::pin(path, f)?;
@@ -713,13 +750,14 @@ fn transform(
     // Compressed forks can report provisional allocation immediately after
     // ditto returns. Use the verified, flushed descriptor for both modes.
     new.sync_all()?;
-    let bytes = new.metadata()?.blocks() * 512;
+    let flushed = new.metadata()?;
+    let bytes = flushed.blocks() * 512;
     if !restore && bytes + 4096 >= f.bytes {
         return Ok(None);
     }
     if trial {
         ensure!(scan::matches_id(f, &source.metadata()?), CHANGED);
-        return Ok(Some(bytes));
+        return Ok(Some(flushed));
     }
     let key = token(path, &next);
     if restore {
@@ -800,7 +838,5 @@ fn transform(
         let _ = db.execute("DELETE FROM compressed WHERE token=?1", [&old_key]);
     }
     let _ = db.execute("DELETE FROM exchanges WHERE stage=?1", [id]);
-    Ok(Some(
-        new.metadata().map(|m| m.blocks() * 512).unwrap_or(bytes),
-    ))
+    Ok(Some(new.metadata().unwrap_or(flushed)))
 }

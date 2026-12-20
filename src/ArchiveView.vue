@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Archive, ArrowRight, CheckCircle2, CircleAlert, LoaderCircle, RotateCcw, RotateCw, ShieldCheck, Sparkles } from 'lucide-vue-next'
 import { api } from './api'
-import { accept, ask, error, pending, run, scan, snapshot, syncFailed } from './store'
+import { accept, announce, ask, error, pending, question, run, scan, snapshot, syncFailed } from './store'
 import { bytes, delta, stamp, t } from './display'
 
 type Group = { files:number; bytes:number; logical:number }
 type Action = 'trial'|'pack'|'restore'
 type Result = { at:number; operation:Action; files:number; before:number; after:number; reductions?:Record<string,number>; skipped:number; ineffective:number; interrupted:boolean; stopped:boolean; refreshed:boolean; saved:boolean; free_change:number|null }
 type Plan = { stamp:string; groups:Record<string,Group>; skipped:number; pending:number; truncated:boolean; history:Result[] }
+const props = defineProps<{refreshKey?:number}>()
 defineEmits<{archiveAdvice:[]; navigate:[page:number]}>()
 const plan = shallowRef<Plan>()
 const result = shallowRef<Result>()
@@ -35,13 +36,21 @@ const selected = computed(() => rows.value.filter(([id]) => chosen.value.include
 const total = computed(() => selected.value.reduce((n,[,g])=>n+g.bytes,0))
 const logical = computed(() => selected.value.reduce((n,[,g])=>n+g.logical,0))
 const files = computed(() => selected.value.reduce((n,[,g])=>n+g.files,0))
-const latest = computed(() => result.value || plan.value?.history[0])
+const latest = computed(() => result.value ?? (restore.value ? undefined : plan.value?.history[0]))
+const available = computed(() => rows.value.reduce((a,[,g])=>({
+  files:a.files+g.files, bytes:a.bytes+g.bytes, logical:a.logical+g.logical,
+}),{files:0,bytes:0,logical:0}))
+const stale = ref(false)
 const heading = (a:Action) => a==='trial'?t('试压预计节省','Estimated savings'):a==='restore'?t('还原增加占用','Expansion cost'):t('文件占用减少','Allocation reduced')
 const action = (a:Action) => a==='trial'?t('试压','Trial'):a==='restore'?t('还原','Expand'):t('无损压缩','Compress')
 const count = (n:number) => n.toLocaleString()+t(' 个文件',n===1?' file':' files')
 const savings = (r:Result) => bytes(Math.abs(r.before-r.after))
 const finished = computed(() => snapshot.value?.tasks.filter(f => f.finished_at).length ?? 0)
+let deferred = false
 function load() {
+  if (pending.value || question.value) { deferred=true; return }
+  deferred=false
+  stale.value=false
   chosen.value=[]
   result.value=undefined
   plan.value=undefined
@@ -49,6 +58,19 @@ function load() {
     plan.value=await invoke<Plan>('archive_preview',{days:days.value,restore:restore.value})
   })
 }
+watch([pending,question],()=>{if(deferred) load()})
+watch(()=>props.refreshKey,()=>{
+  if(chosen.value.length) {
+    announce(t('已保留勾选。重新分析会清空选择。','Selection kept. Analyzing again will clear it.'))
+  } else load()
+})
+watch(()=>scan.value?.id,()=>{
+  // In-app compression reads its own fresh plan. An external scan must never
+  // silently carry a previous selection over to a different group of files.
+  if(pending.value==='archive') return
+  if(chosen.value.length) stale.value=true
+  else if(plan.value) load()
+})
 function change(tab:boolean) {
   if (tab!==restore.value && !pending.value) {restore.value=tab; load()}
 }
@@ -63,7 +85,7 @@ onMounted(async () => {
 onUnmounted(()=>{gone=true;removeListener?.()})
 async function execute(operation:Action) {
   const current=plan.value
-  if (!current || pending.value || !files.value || current.pending) return
+  if (!current || stale.value || pending.value || !files.value || current.pending) return
   const groups=[...chosen.value]
   const summary=groups.map(k=>captions.value[k]?.[0]).join(' · ')+'\n'+count(files.value)+' · '+bytes(total.value)
   const detail=operation==='trial'?t('仅在私有临时目录创建、校验和移除压缩副本。不会替换原件，也不会释放空间。','Private copies are compressed, checked and removed. No originals change and no space is reclaimed.')
@@ -112,12 +134,26 @@ async function execute(operation:Action) {
         </div>
         <button v-if="!restore && scan" :disabled="!!pending" @click="$emit('archiveAdvice')"><Sparkles/>{{t('AI 排序','AI priorities')}}</button>
       </div>
+      <div class="numbers" v-if="restore && plan && !latest && available.files">
+        <div><small>{{t('可还原','Ready to expand')}}</small><strong>{{count(available.files)}}</strong></div>
+        <div><small>{{t('当前占用','Allocated now')}}</small><strong>{{bytes(available.bytes)}}</strong></div>
+        <div><small>{{t('还原后逻辑大小','Uncompressed size')}}</small><strong>{{bytes(available.logical)}}</strong></div>
+      </div>
+      <div v-if="latest" class="receipt">
+        <strong>{{result?t('本次','Current · '):t('上次','Last · ')}}{{action(latest.operation)}}</strong>
+        <small>{{stamp(latest.at,true)}}</small>
+      </div>
       <div class="numbers" v-if="latest">
-        <div><small>{{ heading(latest.operation) }}</small><strong class="good">{{savings(latest)}}</strong></div>
+        <div><small>{{ heading(latest.operation) }}</small><strong :class="{good:latest.operation!=='restore' && latest.before>latest.after}">{{savings(latest)}}</strong></div>
         <div><small>{{latest.operation==='trial'?t('试压前后','Trial sizes'):t('处理前后','Before and after')}}</small><strong>{{bytes(latest.before)}} → {{bytes(latest.after)}}</strong></div>
         <div><small>{{t('整盘可用空间变化','Volume free change')}}</small><strong>{{latest.free_change===null?'—':delta(latest.free_change)}}</strong></div>
       </div>
-      <small v-if="latest" class="note">{{stamp(latest.at,true)}} · {{ count(latest.files) }} · {{t('跳过 ','Skipped ')}}{{latest.skipped+latest.ineffective}} · {{latest.operation==='trial'?t('原件未变，尚未释放空间。','Originals unchanged. No space freed.'):t('整盘变化也受快照、共享数据和其他程序影响。','Snapshots, shared blocks and other apps affect free space.')}}</small>
+      <small v-if="latest" class="note">
+        {{ count(latest.files) }}
+        <template v-if="latest.ineffective"> · {{t('节省不足，保留原件 ','Too little saved, kept originals ')}}{{latest.ineffective}}</template>
+        <template v-if="latest.skipped"> · {{t('检查未通过，跳过 ','Skipped after checks ')}}{{latest.skipped}}</template>
+        · {{latest.operation==='trial'?t('原件未变，尚未释放空间。','Originals unchanged. No space freed.'):t('整盘变化也受快照、共享数据和其他程序影响。','Snapshots, shared blocks and other apps affect free space.')}}
+      </small>
       <details v-if="latest?.reductions && Object.keys(latest.reductions).length" class="changes">
         <summary>{{t('各分类占用变化','Changes by category')}}</summary>
         <div v-for="(n,key) in latest.reductions" :key="key" class="inline"><span>{{captions[key]?.[0]}}</span><b class="end">{{delta(latest.operation==='restore'?n:-n)}}</b></div>
@@ -126,6 +162,7 @@ async function execute(operation:Action) {
       <p v-if="latest?.interrupted || plan?.pending" class="warning">{{t('操作中断。请检查剩余空间和收工数据目录内的 archive-stage，保留待核对的副本。','Interrupted. Check free space and archive-stage in the app data folder. Keep any remaining copies.')}}</p>
       <p v-if="latest && latest.operation!=='trial' && (!latest.saved || (latest.files>0 && !latest.refreshed))" class="warning">{{t('记录或扫描未完成，请重新扫描核对。','Recording or rescan incomplete. Rescan to verify.')}}</p>
     </div>
+    <p v-if="stale" class="inline warning" role="status"><CircleAlert/>{{t('扫描记录已更新。请重新分析，再核对要处理的文件。','The scan changed. Analyze again and review the new files.')}}</p>
     <div v-if="mode" class="working">
       <strong class="inline"><LoaderCircle class="spin"/>{{action(mode)}} · {{progress[0]}} / {{progress[1]}} {{progress[0]===progress[1]?t('正在更新清单','Refreshing inventory'):''}}</strong>
       <button v-if="progress[0]<progress[1]" :disabled="stopping" @click="stop">{{stopping?t('处理完当前文件后停止…','Stopping after this file…'):t('停止处理','Stop')}}</button>
@@ -159,8 +196,8 @@ async function execute(operation:Action) {
     <div class="grow"><strong>{{t('已选 ','Selected ')}}{{count(files)}} · {{bytes(total)}}</strong>
       <small>{{restore?t('还原后逻辑大小 ','Expanded size ')+bytes(logical):t('候选占用不等于可释放容量','Selected size is not the amount saved')}}</small>
     </div>
-    <button v-if="!restore" :disabled="!!pending || !files || !!plan?.pending" @click="execute('trial')">{{t('先试压','Try first')}}</button>
-    <button class="primary" :disabled="!!pending || !files || !!plan?.pending" @click="execute(restore?'restore':'pack')">
+    <button v-if="!restore" :disabled="stale || !!pending || !files || !!plan?.pending" @click="execute('trial')">{{t('先试压','Try first')}}</button>
+    <button class="primary" :disabled="stale || !!pending || !files || !!plan?.pending" @click="execute(restore?'restore':'pack')">
       <RotateCcw v-if="restore"/><Archive v-else/>{{restore?t('还原所选','Expand selected'):t('压缩所选','Compress selected')}}
     </button>
   </footer>
@@ -170,6 +207,8 @@ async function execute(operation:Action) {
 .top { flex-wrap:wrap; margin-bottom:16px }
 .hero { background:linear-gradient(110deg,var(--tint),var(--raised)); padding:17px 19px; border-color:color-mix(in srgb,var(--blue) 13%,var(--rule)) }
 .hero p { margin-top:5px }
+.receipt { display:flex; gap:10px; align-items:baseline; border-top:1px solid var(--rule); margin-top:12px; padding-top:10px; font-size:13px }
+.receipt + .numbers { margin-top:7px }
 .numbers { display:grid; grid-template-columns:1fr 1.4fr 1fr; gap:10px; margin-top:15px }
 .numbers strong { display:block; margin-top:2px; font-size:17px; letter-spacing:-.03em }
 .note { display:block; margin-top:9px }
