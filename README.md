@@ -6,7 +6,7 @@
 <p align="center"><strong>Your coding agent finished. What stayed on your Mac?</strong></p>
 <p align="center">
   <a href="https://yuhangwu97.github.io/AfterRun/">Product tour</a> ·
-  <a href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.0/AfterRun-0.10.0-macOS-arm64.dmg">Download DMG</a> ·
+  <a href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.1/AfterRun-0.10.1-macOS-arm64.dmg">Download DMG</a> ·
   <a href="#build-on-macos">Build on macOS</a> ·
   <a href="docs/HARNESSES.md">Supported tools</a> ·
   <a href="README.zh-CN.md">简体中文</a>
@@ -14,31 +14,33 @@
 
 AfterRun shows what Codex, Claude Code, Cursor and other coding tools leave on your Mac. Find growing folders, review eligible files for Trash, or try lossless compression on older agent output. The first scan reads only metadata and moves nothing.
 
+[Preview 0.10.1](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.1) groups 18 pages into six sidebar sections. Press **⌘K** to jump straight to any page.
+
 <p align="center">
   <a href="docs/images/forecast-en.png"><img src="docs/images/forecast-en.png" width="860" alt="AfterRun showing eight days of disk readings, a five-day forecast and a breakdown of growth by tool"></a>
   <br>
-  <sub>Mac app with sample data · 30 GB free, down 2 GB a day. At that pace, a 20 GB alert is five days away.</sub>
+  <sub>Earlier preview with sample data · 30 GB free, down 2 GB a day. At that pace, a 20 GB alert is five days away.</sub>
 </p>
 
 <p align="center">macOS 13+ · English and Simplified Chinese · No account or telemetry · <a href="LICENSE">Apache 2.0</a></p>
 
 ## Why did free space drop after a cleanup?
 
-Open **Disk changes** from the menu bar. Scan before a build and again when it finishes. Compare free space across your startup disk, then find the project, session database or log that grew. Check process writes during the scan and see which processes still hold a writable handle to a growing file. Rewriting the same blocks can generate considerable I/O without taking much extra space.
+Open **Disk space → Disk changes** or choose **Disk changes** from the menu bar. Scan before a build and again when it finishes. Compare free space across your startup disk, then find the project, session database or log that grew. Check process writes during the scan and see which processes still hold a writable handle to a growing file. Rewriting the same blocks can generate considerable I/O without taking much extra space.
 
 The first run establishes a baseline. Coverage includes accessible system, app, project, temporary and swap data on the startup disk. One local baseline and the last report include selected paths. Clear both from the same page. [Coverage and CLI](docs/DISK-GROWTH.md)
 
 | Question | Where to look |
 | --- | --- |
 | Which agents updated more sessions lately? | **Usage profile** compares two full weeks of last updates and shows tools active on the same dates. |
-| Which project used the most tokens? | [Project costs](docs/PROJECT-COSTS.md) separates priced and unpriced usage. Import totals or approve a one-time local read of Codex and Claude Code usage. |
+| Which project used the most tokens? | **Usage & costs →** [Project costs](docs/PROJECT-COSTS.md) separates priced and unpriced usage. Import totals or approve a one-time local read of Codex and Claude Code usage. |
 | Which sessions need another look? | [Session review](docs/SESSION-LIFECYCLE.md) filters by activity, linked outputs and archive status. Mark an item to keep in mind or snooze it for seven days. Labels leave cleanup rules unchanged. |
 
 ## Gigabytes on disk and nothing to clean?
 
 Open **Storage → Breakdown**. Separate Codex databases from conversations and visualizations, or compare Antigravity task data with its history. Check the largest item and how many bytes have been unchanged for 30 days. **View largest files** lists up to 20 names in a category and lets you reveal a file in Finder. You can investigate [protected data](docs/RULES.md#inventory) without granting permission to remove it.
 
-**Keep the history. Measure the savings.** Open [Smart archive](docs/ARCHIVE.md), choose a category and click **Try first**. AfterRun compresses temporary copies on this Mac. The trial estimates savings without replacing originals. **Compress selected** needs a separate confirmation. Compare the reduction in file allocation with the change in free space across the volume.
+**Keep the history. Measure the savings.** Open **Cleanup →** [Smart archive](docs/ARCHIVE.md), choose a category and click **Try first**. AfterRun compresses temporary copies on this Mac. The trial estimates savings without replacing originals. **Compress selected** needs a separate confirmation. Compare the reduction in file allocation with the change in free space across the volume.
 
 **Start with Space diagnosis.** Expand Codex or Antigravity to see which databases, transcripts, generated logs, outputs and media account for the most space. Each row explains what to preserve, review, try compressing or check for cleanup. Run `afterrun diagnose` after a scan for the same breakdown.
 
@@ -48,13 +50,13 @@ Open **Storage → Breakdown**. Separate Codex databases from conversations and 
 
 ## A day of coding at a glance
 
-Open **AI daily report** from the sidebar or menu bar. Compare storage across common folders, see task finishes and reopenings, and review AfterRun requests alongside [imported tool usage](docs/COSTS.md). Save checkup counts explicitly to compare memories, instructions, skills and MCP declarations over time. The report runs locally without a model call. **Plain text** gives you a summary to copy without file names or paths.
+Open **AI workspace → AI daily report**. Compare storage across common folders, see task finishes and reopenings, and review AfterRun requests alongside [imported tool usage](docs/COSTS.md). Save checkup counts explicitly to compare memories, instructions, skills and MCP declarations over time. The report runs locally without a model call. **Plain text** gives you a summary to copy without file names or paths.
 
-The menu bar shows the latest scan time, tracked and eligible space, free space and task counts. **Smart archive** shows the file size change from the last recorded compression or expansion. Open it to compare this with the change in free space across the volume. **Scan now** opens Storage and starts a fresh scan. Enable desktop notifications in **Settings** for task completions, storage warnings and scheduled results.
+The menu bar lets you open AfterRun, scan now, view disk changes, open Smart archive or Settings, and quit. Alerts appear together when needed. Enable desktop notifications in **Settings** for task completions, storage warnings and scheduled results.
 
 ## Which assistant updated the most sessions?
 
-Open **Usage profile** from the menu bar after scanning. Choose 7 or 30 days, then select Codex, Antigravity or Claude Code to see the dates and hours of its session file updates. Compare that view with disk usage, archive savings and your latest checkup. Rescan after upgrading.
+After scanning, open **AI workspace → Usage profile**. Choose 7 or 30 days, then select Codex, Antigravity or Claude Code to see the dates and hours of its session file updates. Compare that view with disk usage, archive savings and your latest checkup. Rescan after upgrading.
 
 Each supported primary session file contributes its last modification time once. Background writes count too. These local counts cannot measure hours worked or messages sent. No model key is required.
 
@@ -68,7 +70,7 @@ With multiple categories, you can choose **Prioritize with AI**. You see the exa
 
 ## Start with a question
 
-**What grew since last week?** Filter Storage by tool and reveal folders in Finder. Explore [33 presets](docs/HARNESSES.md) or add a read-only folder in **Task folders → Harnesses**. Trends keeps 90 days of history and can [forecast when you’ll reach a limit](docs/FORECAST.md) after five complete observation days. Unstable trends get no date.
+**What grew since last week?** Filter Storage by tool and reveal folders in Finder. Explore [33 presets](docs/HARNESSES.md) or add a read-only folder in **Dev resources → Task folders → Harnesses**. Trends keeps 90 days of history and can [forecast when you’ll reach a limit](docs/FORECAST.md) after five complete observation days. Unstable trends get no date.
 
 **Did I give two assistants the same instructions?** In [Agent checkup](docs/CODING-INSIGHTS.md), count memory files, instructions and skills. Select up to 32 files and confirm **Extract & compare**. The [local comparison](docs/MEMORIES.md) shows headings, excerpts and repeated lines from the first 16 KiB of each file. Masking can miss sensitive details. Losing focus clears batch results.
 
@@ -82,13 +84,13 @@ Run `afterrun digest` to read local daily activity. The report lists file alloca
 
 ## Build on macOS
 
-[Download the Apple Silicon DMG](https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.0/AfterRun-0.10.0-macOS-arm64.dmg) · [CLI, checksums and release notes](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.0)
+[Download the Apple Silicon DMG](https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.1/AfterRun-0.10.1-macOS-arm64.dmg) · [CLI, checksums and release notes](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.1)
 
 Open the DMG and drag AfterRun to Applications. This preview requires macOS 13+ and is signed ad hoc without Apple notarization. macOS may block first launch. On Intel Macs, build from source.
 
 ### From source
 
-**0.10.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
+**0.10.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -104,7 +106,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.10.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.10.1 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 
@@ -122,7 +124,7 @@ Click **Scan**, compare total and eligible space, then choose files. Use **View 
 
 **Try a week of [scheduled scans](docs/SCHEDULING.md).** Choose daily or weekly scans in Settings, select **Record** and preview the impact. Background checks after quitting and automatic moves require separate opt-ins. Retention defaults to 14 days. Scan warnings block automatic moves.
 
-**Trash still uses space.** AfterRun never empties it. Restore files or batches from **History** before emptying Trash. Changed files, missing folders, denied access or name conflicts may prevent recovery. Existing files are never overwritten.
+**Trash still uses space.** AfterRun never empties it. Restore files or batches from **Cleanup → History** before emptying Trash. Changed files, missing folders, denied access or name conflicts may prevent recovery. Existing files are never overwritten.
 
 ## Give the next run its own folder
 

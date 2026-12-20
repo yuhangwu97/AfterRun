@@ -77,7 +77,7 @@ The preview does not save preferences, replace the current inventory, add a scan
 
 In **History → Files**, search by name, path or the original number, such as `#3`. A single-item restore only attempts that entry. Filtering never renumbers the original batch. **Restore batch** includes recoverable files outside the visible results and skips previously restored items. For CLI examples and conflict handling, see [Recovery](../SECURITY.md#recovery).
 
-AfterRun versions 0.3.0 through 0.10.0 read a schema 2 profile from 0.2.0 with an empty initial protection list. The first successful preference write, including adding a protection, upgrades `state.sqlite3` to schema 3. An ordinary scan or schedule preview alone does not upgrade schema 2. Older binaries reject schema 3. Use the same app and CLI version. New profiles start at schema 3. Schema 1 upgrades on open and discards its outdated inventory while retaining preferences and history.
+AfterRun versions 0.3.0 through 0.10.1 read a schema 2 profile from 0.2.0 with an empty initial protection list. The first successful preference write, including adding a protection, upgrades `state.sqlite3` to schema 3. An ordinary scan or schedule preview alone does not upgrade schema 2. Older binaries reject schema 3. Use the same app and CLI version. New profiles start at schema 3. Schema 1 upgrades on open and discards its outdated inventory while retaining preferences and history.
 
 ### Task approvals and exclusions
 
@@ -142,7 +142,7 @@ Place an empty `.afterrun-keep` file in a task folder, supported log or cache di
 
 整理记录中的文件清单支持按名称、路径或原批次序号（如 `#3`）查找。筛选不会重排序号。单项恢复只尝试该文件，之后仍可恢复整批。整批操作包括搜索结果以外的可恢复文件，跳过已经恢复的项目。命令行示例和冲突处理见[安全与恢复](../SECURITY.md#恢复与问题报告)。
 
-0.3.0 至 0.10.0 可以读取 0.2.0 的 schema 2 数据，分组保护名单初始为空。首次成功写入偏好（包括添加保护）时，`state.sqlite3` 升级到 schema 3。单独扫描或试算不会升级 schema 2。旧版程序拒绝打开 schema 3，请同步更新桌面应用与命令行。新建数据直接采用 schema 3。更早的 schema 1 在首次打开时升级，清除过期扫描清单，保留偏好与历史。
+0.3.0 至 0.10.1 可以读取 0.2.0 的 schema 2 数据，分组保护名单初始为空。首次成功写入偏好（包括添加保护）时，`state.sqlite3` 升级到 schema 3。单独扫描或试算不会升级 schema 2。旧版程序拒绝打开 schema 3，请同步更新桌面应用与命令行。新建数据直接采用 schema 3。更早的 schema 1 在首次打开时升级，清除过期扫描清单，保留偏好与历史。
 
 ### 任务确认与保护
 

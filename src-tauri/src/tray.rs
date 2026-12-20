@@ -132,27 +132,13 @@ struct Rows {
     zh: bool,
     stamp: String,
     storage: String,
-    free: String,
     archive: String,
-    alerts: Vec<String>,
-    tasks: String,
+    alert: Option<String>,
 }
 
 impl Rows {
-    fn from_snapshot(
-        s: &Snapshot,
-        alerts: &Alerts,
-        today: NaiveDate,
-        change: Option<(u64, u64)>,
-    ) -> Self {
+    fn from_snapshot(s: &Snapshot, alerts: &Alerts, change: Option<(u64, u64)>) -> Self {
         let zh = s.settings.language == "zh";
-        let active = s.tasks.iter().filter(|t| t.finished_at.is_none()).count();
-        let ended = s
-            .tasks
-            .iter()
-            .filter_map(|t| t.finished_at.and_then(local))
-            .filter(|d| d.date_naive() == today)
-            .count();
         let mut rows = Self {
             zh,
             archive: match change {
@@ -173,11 +159,6 @@ impl Rows {
                     }
                 }
                 _ => String::new(),
-            },
-            tasks: if zh {
-                format!("任务临时区    进行中 {active} · 今日结束 {ended}")
-            } else {
-                format!("Tasks    {active} open · {ended} ended today")
             },
             ..Default::default()
         };
@@ -217,14 +198,14 @@ impl Rows {
             } else {
                 format!("Tools {used} · {label} {eligible}")
             };
-            if scan.total > 0 {
-                rows.free = if zh {
-                    format!("可用 {}", size(scan.free))
-                } else {
-                    format!("{} free", size(scan.free))
-                };
-            }
-            rows.alerts = alerts.lines(&s.settings);
+            // Show the most urgent reason first. Notifications still use
+            // the full list, including individual threshold transitions.
+            rows.alert = match alerts.lines(&s.settings).as_slice() {
+                [] => None,
+                [only] => Some(only.clone()),
+                [first, more @ ..] if zh => Some(format!("{first}等 {} 项提醒", more.len() + 1)),
+                [first, more @ ..] => Some(format!("{first} (+{} more)", more.len())),
+            };
         }
         rows
     }
@@ -242,22 +223,11 @@ impl Rows {
             "show",
             format!("{}{}", t("打开收工", "Open AfterRun"), suffix(&self.stamp)),
         );
-        if !self.storage.is_empty() {
-            menu = menu.text("storage", &self.storage);
-        }
-        menu = menu.text(
-            "trends",
-            format!("{}{}", t("增长趋势", "Trends"), suffix(&self.free)),
-        );
-        for (i, warning) in self.alerts.iter().enumerate() {
-            menu = menu.text(format!("alert-{i}"), format!("⚠  {warning}"));
+        if let Some(warning) = &self.alert {
+            menu = menu.text("alerts", format!("⚠  {warning}"));
         }
         menu.text("scan", t("立即扫描", "Scan now"))
-            .separator()
-            .text("daily", t("AI 开发日报", "AI daily report"))
-            .text("profile", t("使用画像", "Usage profile"))
             .text("growth", t("磁盘增长归因", "Disk changes"))
-            .text("diagnosis", t("空间诊断", "Space diagnosis"))
             .text(
                 "archive",
                 format!(
@@ -265,15 +235,6 @@ impl Rows {
                     t("智能归档", "Smart archive"),
                     suffix(&self.archive)
                 ),
-            )
-            .text("insights", t("智能分析", "AI insights"))
-            .text(
-                "tasks",
-                if self.tasks.is_empty() {
-                    t("任务临时区", "Task folders")
-                } else {
-                    &self.tasks
-                },
             )
             .separator()
             .text("preferences", t("定期与偏好…", "Settings…"))
@@ -302,15 +263,9 @@ pub(super) fn install(app: &AppHandle, cfg: &Settings) -> tauri::Result<()> {
                     return;
                 }
                 "quit" => return app.exit(0),
-                "storage" => 0,
-                "trends" | "alert-0" | "alert-1" | "alert-2" => 1,
-                "insights" => 5,
-                "tasks" => 6,
+                "alerts" => 1,
                 "preferences" => 8,
-                "daily" => 11,
                 "archive" => 12,
-                "diagnosis" => 13,
-                "profile" => 14,
                 "growth" => 15,
                 _ => return,
             };
@@ -456,7 +411,7 @@ fn observe(app: &AppHandle, engine: &Engine, s: &Snapshot, event: Event<'_>) {
             .iter()
             .filter_map(|t| t.finished_at.map(|at| (t.id.clone(), at)))
             .collect(),
-        rows: Rows::from_snapshot(s, &alerts, day, change),
+        rows: Rows::from_snapshot(s, &alerts, change),
         alerts,
     };
     let Ok(mut last) = LAST.lock() else { return };

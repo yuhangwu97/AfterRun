@@ -134,8 +134,10 @@ fn save(path: &Path, state: &State) -> Result<()> {
     Ok(result?)
 }
 pub fn last() -> Result<Option<Report>> {
-    let (_, path, _guard) = lock()?;
-    Ok(load(&path)?.map(|s| s.report))
+    // A long CLI walk holds the writer lock. Its atomic rename lets the
+    // desktop continue displaying the most recent completed report.
+    let (_, data) = Engine::paths()?;
+    Ok(load(&data.join("growth.json"))?.map(|s| s.report))
 }
 pub fn clear() -> Result<()> {
     let (_, path, _guard) = lock()?;

@@ -78,18 +78,35 @@ const pages = computed(() => routes.map((item, index) => ({
   ...item, index, title: t(item.zh, item.en),
   shortcut: index < 10 ? '⌘' + ((index + 1) % 10) : '',
 })))
-const sections = computed(() => [
-  { name: t('空间与资源', 'Storage & resources'), ids: [0, 15, 13, 12, 1, 2, 3, 4] },
-  { name: t('AI 工作区', 'AI workspace'), ids: [14, 17, 16, 11, 10, 5, 9] },
-  { name: t('管理', 'Manage'), ids: [6, 7, 8] },
-].map(section => ({ name: section.name, items: section.ids.map(id => pages.value[id]!) })))
-const destinations = computed(() => sections.value.flatMap(section => section.items))
+// Preserve page IDs for shortcuts, deep links and the native status menu.
+// Only the current section's destinations appear in the window toolbar.
+const groups = [
+  { zh: '磁盘空间', en: 'Disk space', icon: HardDrive, ids: [0, 15, 1, 13] },
+  { zh: '清理与归档', en: 'Cleanup', icon: Archive, ids: [12, 3, 7] },
+  { zh: 'AI 工作区', en: 'AI workspace', icon: Sparkles, ids: [11, 14, 17, 10, 5] },
+  { zh: '用量与成本', en: 'Usage & costs', icon: Wallet, ids: [16, 9] },
+  { zh: '开发资源', en: 'Dev resources', icon: Boxes, ids: [2, 4, 6] },
+  { zh: '定期与偏好', en: 'Settings', icon: Settings2, ids: [8] },
+]
+const tabNames: Record<number, [string, string]> = {
+  0: ['空间概览', 'Overview'], 15: ['增长归因', 'Disk changes'], 1: ['增长趋势', 'Trends'],
+  13: ['空间诊断', 'Diagnosis'], 11: ['开发日报', 'Daily report'], 14: ['使用画像', 'Profile'],
+  17: ['会话管理', 'Sessions'], 10: ['助手体检', 'Checkup'], 5: ['智能分析', 'AI insights'],
+}
+const sections = computed(() => groups.map(group => ({
+  ...group, name: t(group.zh, group.en),
+  items: group.ids.map(id => {
+    const destination = pages.value[id]!
+    const label = tabNames[id]
+    return { ...destination, tab: label ? t(...label) : destination.title,
+      keywords: [group.zh, group.en, destination.keywords].join(' ') }
+  }),
+})))
+const destinations = computed(() => sections.value.flatMap(group => group.items))
 const switching = ref(false)
 const blocked = computed(() => !!question.value || (!!pending.value && pending.value !== 'refresh'))
 const page = ref(0)
-watch(page, () => {
-  document.querySelector('aside nav button[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
-}, { flush: 'post' })
+const active = computed(() => sections.value.find(group => group.ids.includes(page.value))!)
 const refreshKey = ref(0)
 const startWithCheckup = ref(false)
 const startWithArchive = ref(false)
@@ -201,15 +218,13 @@ onUnmounted(() => {
         <Search aria-hidden="true" />{{ t('查找页面', 'Find a page') }}<kbd>⌘K</kbd>
       </button>
       <nav :aria-label="t('主导航','Main navigation')">
-        <section v-for="section in sections" :key="section.name" :aria-label="section.name">
-          <h3>{{ section.name }}</h3>
-          <button v-for="item in section.items" :key="item.index"
-            :aria-current="item.index === page ? 'page' : undefined"
-            :title="item.title + '  ' + item.shortcut" @click="navigate(item.index)">
-            <component :is="item.icon" :size="17" aria-hidden="true"/>{{ item.title }}
-            <span v-if="item.index === 8 && dirty" class="unsaved" :title="t('未保存', 'Unsaved')" />
-          </button>
-        </section>
+        <button v-for="section in sections" :key="section.en"
+          :aria-current="active === section ? 'page' : undefined"
+          :title="section.items.map(item => item.title).join(' · ')"
+          @click="navigate(section.ids[0]!)">
+          <component :is="section.icon" aria-hidden="true"/>{{ section.name }}
+          <span v-if="section.ids.includes(8) && dirty" class="unsaved" :title="t('未保存', 'Unsaved')" />
+        </button>
       </nav>
       <div class="side-bottom">
         <button v-if="snapshot?.next_run" class="next" @click="navigate(8)">
@@ -218,16 +233,24 @@ onUnmounted(() => {
             <strong>{{ stamp(snapshot.next_run) }}</strong>
           </span>
         </button>
-        <div v-else class="privacy"><ShieldCheck :size="15" />{{ t('扫描数据保存在本机', 'Scans stored locally') }}</div>
+        <div v-else class="privacy"><ShieldCheck :size="15" />{{ t('扫描记录仅存本机', 'Saved locally') }}</div>
       </div>
     </aside>
     <main>
       <header data-tauri-drag-region>
-        <h1>{{ current.title }}</h1>
+        <h1 :class="{ 'page-heading': active.items.length > 1 }">{{ current.title }}</h1>
+        <div v-if="active.items.length > 1" class="page-links" role="group" :aria-label="active.name">
+          <button v-for="item in active.items" :key="item.index" :aria-label="item.title"
+            :title="item.title + (item.shortcut ? '  ' + item.shortcut : '')"
+            :aria-current="item.index === page ? 'page' : undefined" @click="navigate(item.index)">
+            {{ item.tab }}
+          </button>
+        </div>
         <div class="actions" v-if="[0, 1, 5, 14].includes(page) && snapshot">
           <small v-if="pending==='scan' && scanSeconds">{{ t('正在统计文件大小 · ', 'Measuring files · ') }}{{ scanSeconds }}{{ t(' 秒',' s') }}</small>
           <small v-else-if="scan">{{ t('上次扫描 ', 'Last scan ') }}{{ stamp(scan.at, true) }}</small>
-          <button v-if="scan || page === 1 || page === 14" :disabled="!!pending" @click="rescan" title="⌘R">
+          <button v-if="scan || page === 1 || page === 14" :disabled="!!pending" @click="rescan"
+            :title="scan ? t('上次扫描 ', 'Last scan ') + stamp(scan.at, true) + '  ·  ⌘R' : '⌘R'">
             <LoaderCircle v-if="pending === 'scan'" class="spin" /><RotateCw v-else-if="scan"/><ScanLine v-else/>
             {{ pending === 'scan' ? t('扫描中', 'Scanning') : scan ? t('重新扫描','Rescan') : t('开始扫描','Scan') }}
           </button>

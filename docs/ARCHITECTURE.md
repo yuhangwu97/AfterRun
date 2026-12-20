@@ -1,4 +1,4 @@
-# AfterRun 0.10.0 · Architecture review / 架构复核
+# AfterRun 0.10.1 · Architecture review / 架构复核
 
 ### Disk changes and project activity / 整盘变化与项目活动
 
