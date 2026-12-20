@@ -1,6 +1,14 @@
 # AfterRun · Local release checks
 
-Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. No private user workspace was selected for cleanup. Samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
+Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
+
+## 0.7.1 · Installed desktop and menu bar
+
+- The local arm64 DMG and CLI archive passed checksum checks. The app copied from the mounted DMG matched the build and installed bundle. The active process mapped the installed executable. The app was signed ad hoc. Rust formatting, release Clippy with warnings denied, Vue type checking and the production build passed.
+- The desktop loaded an existing 0.7.0 receipt. The earlier, explicitly approved seven-day compression covered generated task logs, step output and catalog cache. All recorded files were readable and matched their stored SHA-256 digests. Archived conversations were excluded. The **Expand** preview matched the count in the ledger. The user's files stayed compressed.
+- On this Mac the allocation read after closing the files differed from the sum captured on open descriptors. Version 0.7.1 rechecks the allocation after the rescan for new operations. In a separate disposable profile, the packaged CLI compressed a synthetic catalog from 7,372,800 allocated bytes to 385,024. The file block count, receipt and expansion preview agreed. Expanding it restored the original allocation, SHA-256 and modification time. No exchange or compressed-file records remained in that profile.
+- At the original window size and at 830 × 600, inspected archive sizes, low-benefit files and expansion totals. Closed the window and reopened it on the daily report via the status item. The same process stayed active.
+- Canceled both **Quit AfterRun** and **Scan now** from the menu with a pending settings edit. The draft survived, the scan time stayed unchanged, and reverting the edit preserved the saved preferences. A subsequent scan opened Storage and refreshed the time, totals and threshold warning in the menu. Clicking that warning opened Trends.
 
 ## 0.7.0 · Smart archive, daily report and menu bar
 

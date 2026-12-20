@@ -26,6 +26,8 @@ The [native allowlist](../crates/core/src/archive.rs) excludes active chats, dat
 3. Confirm **Compress selected** separately. AfterRun rechecks the preview, then works file by file. Keep the app running. Changed, busy or unsuitable items may be skipped. Choose **Stop** to finish the current file and leave earlier changes in place.
 4. Check **Allocation reduced** for the difference in allocated blocks on successful files. **Volume free change** is a separate before/after reading of the whole volume. Snapshots, shared blocks and unrelated writes can reduce, erase or reverse that change.
 
+From 0.7.1, AfterRun samples file allocation again after closing the files and rescanning. It keeps the verified measurement if a file changed or became unavailable. Older receipts retain their original figures. The menu shows the last recorded file allocation change. **Expand** shows the current eligible count, allocated space and logical size. A file with too little benefit can remain in the next compression preview.
+
 **AI priorities** is optional. With at least two recognized categories, preview and confirm a request to rank Antigravity task data, the Codex cache or archived Codex sessions. Its prompt contains fixed instructions, category names and total bytes from the scan. The totals can include files outside this allowlist. AfterRun accepts only a review order. Selection, trial and compression stay local.
 
 ### Verification and expansion
@@ -61,6 +63,8 @@ To preview the separate [AI request](AI-ADVICE.md), run `afterrun advice --focus
 2. 确认「先试压」后在本机读取内容，压缩并校验临时副本。试压只估算潜力，原件不变，尚未释放空间。
 3. 另行确认「压缩所选」才会逐个复核、替换文件。请保持收工运行。文件变更、占用中或不适合压缩时会跳过。点「停止处理」会在当前文件完成后停下，保留已完成的更改。
 4. 「文件占用减少」按成功处理文件的前后磁盘块差计算。「整盘可用空间变化」还受快照、共享块和其他程序写入影响，可能更少、为零或为负数。
+
+从 0.7.1 起，收工在关闭文件并重新扫描后复核磁盘块数。如果文件已变化或无法读取，就保留校验时的读数。旧记录保留原值。菜单栏显示上次实际操作的文件占用变化。「还原文件」单独显示当前符合条件的数量、实际占用和逻辑大小。节省不足的文件会保留原件，以后仍可能出现在候选中。
 
 「AI 排序」可选。至少有两类可比较时，先预览再确认发送。提示仅含固定指令、固定分类名和扫描时的分类总字节数。Antigravity 任务资料、Codex 缓存和已归档会话的总量包含不符合压缩条件的文件。模型只排列核对顺序，文件选择、试压和压缩均在本机进行。
 
