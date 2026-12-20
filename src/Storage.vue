@@ -9,7 +9,7 @@ import UsageDetails from './UsageDetails.vue'
 import { concentration } from './usage'
 import { ChartPie } from 'lucide-vue-next'
 
-const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: []; checkup: []; archive: [] }>()
+const emit = defineEmits<{ history: []; settings: []; advice: []; analyzer: []; checkup: []; archive: []; navigate: [index: number] }>()
 const lane = ref('all')
 const props = defineProps<{startWithUsage?: string}>()
 const inspecting = ref(props.startWithUsage || '')
@@ -251,7 +251,7 @@ async function cleanup() {
             <strong>{{ bytes(sum(candidates)) }}</strong>
           </div>
           <div class="free">
-            <small><HardDrive/>{{ t('整盘可用空间','Free on disk') }}</small>
+            <small><button class="link free-link" :title="t('磁盘增长归因','Disk changes')" @click="emit('navigate', 15)"><HardDrive/>{{ t('整盘可用空间','Free on disk') }} →</button></small>
             <strong :class="{ warning: low }">{{ scan.total ? bytes(scan.free) : '—' }}</strong>
           </div>
         </div>
@@ -447,6 +447,7 @@ async function cleanup() {
 .metrics svg { width:14px; height:14px }
 .metrics strong { display: block; margin-top: 3px; font-size: clamp(22px,2.65vw,33px); line-height:1.2; letter-spacing: -.04em; white-space: nowrap }
 .free { border-left:1px solid var(--border); padding-left: clamp(15px,2.5vw,32px) }
+.free-link { padding: 0; min-height: 0; font-size: inherit }
 .candidate strong { color: var(--green) }
 .distribution { height: 16px; border-radius: 6px; margin: 14px 0 7px; overflow: hidden; display: flex; gap: 2px }
 .distribution button { min-width: 2px; min-height:0; padding:0; margin:0; border:0; border-radius:0; flex-basis:0; box-shadow:none }

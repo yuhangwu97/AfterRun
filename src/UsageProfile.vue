@@ -7,6 +7,7 @@ import { accept, pending, question, run, scan, snapshot } from './store'
 import { bytes, color, stamp, t } from './display'
 import { archiveWindow, localDay, type DigestReport } from './digest'
 import { distribution, profile } from './profile'
+import BehaviorInsights from './BehaviorInsights.vue'
 
 const props = defineProps<{ refreshKey?: number }>()
 defineEmits<{ navigate: [index: number] }>()
@@ -105,7 +106,7 @@ watch(span, () => { selected.value = '' })
         <div class="inline title">
           <h2>{{ t('会话文件', 'Session files') }} <b>{{ data.total.toLocaleString() }}</b></h2>
           <span class="tag">{{ sourceLabel }}</span>
-          <small class="end">{{ t('点选工具查看分布', 'Select a tool to filter the charts') }}</small>
+          <small class="end">{{ t('点选工具筛选分布和洞察', 'Select a tool to filter charts and insights') }}</small>
         </div>
         <button v-for="row in data.tools" :key="row.name" class="tool" :aria-pressed="selected === row.name"
           :disabled="!row.count" @click="selected = selected === row.name ? '' : row.name">
@@ -154,6 +155,9 @@ watch(span, () => { selected.value = '' })
       <p v-if="!data?.tools.length">{{ t('使用右上方的扫描按钮更新旧记录。没有支持的会话来源时，画像会保持空白。', 'Use the scan button above to refresh older records. This view needs a supported session source.') }}</p>
       <button v-else-if="span === 7" @click="span = 30">{{ t('查看 30 天', 'Show 30 days') }}</button>
     </section>
+
+    <BehaviorInsights v-if="scan && data?.tools.length" :scan="scan" :tool="selected" :span="span"
+      @navigate="$emit('navigate', $event)" />
 
     <div class="section-title">
       <h2>{{ t('本机建议', 'Suggestions for this Mac') }}</h2>

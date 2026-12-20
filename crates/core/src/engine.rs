@@ -12,6 +12,8 @@ use std::{
 pub mod archive;
 #[path = "diagnosis.rs"]
 pub mod diagnosis;
+#[path = "lifecycle.rs"]
+pub mod lifecycle;
 #[path = "usage_files.rs"]
 mod usage_files;
 pub use usage_files::UsageFiles;
@@ -42,7 +44,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn open() -> Result<Self> {
+    pub(crate) fn paths() -> Result<(PathBuf, PathBuf)> {
         let uid = unsafe { libc::geteuid() };
         ensure!(uid != 0, "Run AfterRun as a regular user");
         let home = PathBuf::from(std::env::var_os("HOME").context("Missing HOME")?);
@@ -62,6 +64,11 @@ impl Engine {
         );
         let data = support.join("AfterRun");
         private_dir(&data)?;
+        Ok((home, data))
+    }
+
+    pub fn open() -> Result<Self> {
+        let (home, data) = Self::paths()?;
         let guard = OpenOptions::new()
             .read(true)
             .write(true)

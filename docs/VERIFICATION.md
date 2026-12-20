@@ -2,6 +2,13 @@
 
 Observed on 19–20 December 2026 on an Apple Silicon Mac, macOS 27.0, Xcode 27.3, Rust 1.95.0, Node 22.22 and pnpm 10.28.2. This is a record of manual checks and static compilation. Synthetic samples used dedicated temporary home directories. System Trash remained shared, and only our own sample items were moved and recovered.
 
+## 0.10.0 · Disk changes, project costs and session review
+
+- Compared two manual startup disk scans on Apple Silicon. Checked sample coverage, matched file changes against writable handles, and compared process write intervals with free-space readings. The packaged CLI read back the saved report unchanged. The installed app opened the result, displayed both detail tabs and preserved the previous report after cancelling a new scan.
+- Used a disposable profile for project accounting. An import of 2,000 tokens covered 1,500 priced tokens. Reimporting replaced both rows without duplication. Clearing removed the imported totals. A repeated cumulative Codex snapshot counted once, and separate Claude Code usage included cache creation and reads. With a protection marker at the Codex root the packaged CLI skipped that tool.
+- Reviewed metadata for three supported tools in a disposable profile. A seven-day review persisted across CLI invocations and could be removed. On the installed app, inspected profile insights, filtered and expanded a session, and dismissed the local usage consent dialog without parsing personal logs.
+- Rust formatting, release Clippy with warnings denied, Vue type checking and local packaging passed. Verified the arm64 checksums, DMG integrity, mounted application and strict ad-hoc signatures. The installed executable matched the image.
+
 ## 0.9.1 · Background archive contention
 
 During a two-minute CLI trial on 780 synthetic files in a private profile, the installed app showed a background task at startup and after the next scheduler tick. No schedule error appeared. The overview loaded without manual intervention after the lock was released. The separate due-only entry point exhausted its bounded retries during contention and exited successfully on a later invocation after release. The sample had no compressed-file records, exchanges, archive writes or schedule attempts. The regular profile reopened on the usage view.

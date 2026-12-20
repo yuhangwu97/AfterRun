@@ -5,6 +5,7 @@ use afterrun_core::{
     advice, analyzer, costs, daily_costs, resources, Engine, Monitor, Receipt, Settings, Snapshot,
     Task,
 };
+use afterrun_core::{growth, lifecycle, project_costs};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -82,6 +83,65 @@ async fn state(app: AppHandle) -> Reply<Snapshot> {
 #[tauri::command]
 async fn space_diagnosis() -> Reply<afterrun_core::diagnosis::Report> {
     worker(|| locked(|e| afterrun_core::diagnosis::report(e))).await
+}
+
+static STOP_GROWTH: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn cancel_disk_growth() {
+    STOP_GROWTH.store(true, Ordering::Release);
+}
+
+#[tauri::command]
+async fn disk_growth(app: AppHandle, action: String) -> Reply<Option<growth::Report>> {
+    worker(move || match action.as_str() {
+        "scan" => {
+            let mut initial = true;
+            growth::scan(|files| {
+                if initial {
+                    STOP_GROWTH.store(false, Ordering::Release);
+                    initial = false;
+                }
+                let _ = app.emit("afterrun-growth-progress", files);
+                !STOP_GROWTH.load(Ordering::Acquire)
+            })
+            .map(Some)
+        }
+        "last" => growth::last(),
+        "clear" => growth::clear().map(|_| None),
+        _ => anyhow::bail!("Invalid request"),
+    })
+    .await
+}
+
+#[tauri::command]
+async fn session_lifecycle() -> Reply<lifecycle::Report> {
+    worker(|| locked(|e| lifecycle::report(e))).await
+}
+
+#[tauri::command]
+async fn session_review(id: String, action: String) -> Reply<lifecycle::Report> {
+    worker(move || locked(|e| lifecycle::set_review(e, &id, &action))).await
+}
+
+#[tauri::command]
+async fn project_costs_report(days: u32) -> Reply<project_costs::Report> {
+    worker(move || project_costs::report(days)).await
+}
+
+#[tauri::command]
+async fn project_session_costs(days: u32, confirm: bool) -> Reply<project_costs::Report> {
+    worker(move || project_costs::sessions(days, confirm)).await
+}
+
+#[tauri::command]
+async fn import_project_costs(body: String, confirm: bool) -> Reply<project_costs::Summary> {
+    worker(move || project_costs::import(&body, confirm)).await
+}
+
+#[tauri::command]
+async fn clear_project_costs() -> Reply<()> {
+    worker(project_costs::clear).await
 }
 
 #[tauri::command]
@@ -500,6 +560,14 @@ fn main() {
             discard_settings_and_quit,
             digest_report,
             space_diagnosis,
+            disk_growth,
+            cancel_disk_growth,
+            session_lifecycle,
+            session_review,
+            project_costs_report,
+            project_session_costs,
+            import_project_costs,
+            clear_project_costs,
             archive_preview,
             archive_run,
             stop_archive,

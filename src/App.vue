@@ -4,6 +4,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Archive, CalendarDays, ChartPie, UserRound } from 'lucide-vue-next'
 import UsageProfile from './UsageProfile.vue'
+import DiskGrowth from './DiskGrowth.vue'
+import SessionLifecycle from './SessionLifecycle.vue'
+import ProjectCosts from './ProjectCosts.vue'
+import { Files, ChartColumn, FolderGit2 } from 'lucide-vue-next'
 import SpaceDiagnosis from './SpaceDiagnosis.vue'
 import DailyDigest from './DailyDigest.vue'
 import ArchiveView from './ArchiveView.vue'
@@ -62,21 +66,30 @@ const routes = [
   { zh: '空间诊断', en: 'Space diagnosis', icon: ChartPie, component: SpaceDiagnosis,
     keywords: '深度诊断 分析 占用 数据库 文件 风险 归档 冷数据 antigravity codex cold history diagnosis' },
   { zh: '使用画像', en: 'Usage profile', icon: UserRound, component: UsageProfile,
-    keywords: '用户画像 开发者画像 编程习惯 会话 更新 时段 工具分布 codex antigravity claude profile activity sessions habits' },
+    keywords: '用户画像 开发者画像 AI 编程行为洞察 编程习惯 会话 更新 时段 工具分布 codex antigravity claude profile activity sessions habits' },
+  { zh: '磁盘增长归因', en: 'Disk changes', icon: ChartColumn, component: DiskGrowth,
+    keywords: '整机 全盘 系统盘 增长 进程 写入 文件 项目 可用空间 归因 快照 disk changes baseline writes pid project machine' },
+  { zh: '项目成本', en: 'Project costs', icon: FolderGit2, component: ProjectCosts,
+    keywords: '项目分析 成本 费用 导入 用量 账单 会话 token billing project usage codex claude' },
+  { zh: '会话管理', en: 'Session review', icon: Files, component: SessionLifecycle,
+    keywords: '生命周期 复查 归档 会话 标记 保留 sessions lifecycle review keep codex antigravity' },
 ]
 const pages = computed(() => routes.map((item, index) => ({
   ...item, index, title: t(item.zh, item.en),
   shortcut: index < 10 ? '⌘' + ((index + 1) % 10) : '',
 })))
 const sections = computed(() => [
-  { name: t('空间与资源', 'Storage & resources'), ids: [0, 13, 12, 1, 2, 3, 4] },
-  { name: t('AI 工作区', 'AI workspace'), ids: [14, 11, 10, 5, 9] },
+  { name: t('空间与资源', 'Storage & resources'), ids: [0, 15, 13, 12, 1, 2, 3, 4] },
+  { name: t('AI 工作区', 'AI workspace'), ids: [14, 17, 16, 11, 10, 5, 9] },
   { name: t('管理', 'Manage'), ids: [6, 7, 8] },
 ].map(section => ({ name: section.name, items: section.ids.map(id => pages.value[id]!) })))
 const destinations = computed(() => sections.value.flatMap(section => section.items))
 const switching = ref(false)
 const blocked = computed(() => !!question.value || (!!pending.value && pending.value !== 'refresh'))
 const page = ref(0)
+watch(page, () => {
+  document.querySelector('aside nav button[aria-current="page"]')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 const refreshKey = ref(0)
 const startWithCheckup = ref(false)
 const startWithArchive = ref(false)
@@ -110,7 +123,7 @@ function trayBlocked() {
 }
 function openFromTray(index: number) {
   if (!Number.isInteger(index) || !routes[index] || trayBlocked()) return
-  if (index === page.value && [11, 12, 14].includes(index)) {
+  if (index === page.value && [11, 12, 14, 15, 17].includes(index)) {
     refreshKey.value++
     return
   }
@@ -237,7 +250,7 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive, startWithDiagnosis } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : [11, 12, 14].includes(page) ? { refreshKey } : {}"
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive, startWithDiagnosis } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : [11, 12, 14, 15, 17].includes(page) ? { refreshKey } : {}"
         @navigate="navigate($event)" @imports="navigate(9,'imports')" @archive="navigate(12)" @archive-advice="navigate(5,'archive')"
         @usage="navigate(0, '', $event)"
         @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5, page === 13 ? 'diagnosis' : '')" @diagnosis="navigate(13)"

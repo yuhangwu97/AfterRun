@@ -45,6 +45,39 @@ enum Command {
     Scan,
     /// Explain Codex and Antigravity allocations without reading file bodies.
     Diagnose,
+    /// Compare local startup-disk metadata with the last completed baseline.
+    DiskGrowth {
+        /// Save one private baseline, including selected local paths. Read-only on scanned files.
+        #[arg(long, conflicts_with = "clear")]
+        scan: bool,
+        /// Forget this profile's disk baseline and last comparison.
+        #[arg(long, requires = "confirm")]
+        clear: bool,
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// Session metadata only. Optionally attach a local review label.
+    Sessions {
+        #[arg(long, requires = "review")]
+        id: Option<String>,
+        #[arg(long, requires="id",value_parser=["keep","later","clear"])]
+        review: Option<String>,
+    },
+    /// Project ledger, or an independent one-off local session estimate.
+    ProjectCosts {
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+        /// Read aggregate JSON from stdin. Without --confirm only preview.
+        #[arg(long, conflicts_with_all=["sessions","clear"])]
+        import: bool,
+        /// Explicitly allow local session reads, without saving their contents.
+        #[arg(long, requires = "confirm", conflicts_with = "clear")]
+        sessions: bool,
+        #[arg(long, requires = "confirm")]
+        clear: bool,
+        #[arg(long)]
+        confirm: bool,
+    },
     /// Summarize cold files suitable for transparent compression. No paths or file bodies.
     ArchivePreview {
         #[arg(long, default_value_t = 7)]
@@ -228,6 +261,54 @@ fn print(value: impl serde::Serialize) -> Result<()> {
 fn main() -> Result<()> {
     let args = Args::parse();
     match args.command {
+        Command::DiskGrowth {
+            scan,
+            clear,
+            confirm,
+        } => {
+            use afterrun_core::growth;
+            if clear {
+                ensure!(confirm, "Pass --confirm");
+                growth::clear()?;
+                return print(serde_json::json!({"cleared":true}));
+            }
+            return if scan {
+                print(growth::scan(|_| true)?)
+            } else {
+                print(growth::last()?)
+            };
+        }
+        Command::ProjectCosts {
+            days,
+            import,
+            sessions,
+            clear,
+            confirm,
+        } => {
+            use afterrun_core::project_costs;
+            if import {
+                let mut body = String::new();
+                io::stdin().take(4_000_001).read_to_string(&mut body)?;
+                return print(project_costs::import(&body, confirm)?);
+            }
+            if clear {
+                ensure!(confirm, "Pass --confirm");
+                project_costs::clear()?;
+                return print(serde_json::json!({"cleared":true}));
+            }
+            if sessions {
+                return print(project_costs::sessions(days, confirm)?);
+            }
+            return print(project_costs::report(days)?);
+        }
+        Command::Sessions { id, review } => {
+            use afterrun_core::lifecycle;
+            let engine = Engine::open()?;
+            return match (id, review) {
+                (Some(id), Some(action)) => print(lifecycle::set_review(&engine, &id, &action)?),
+                _ => print(lifecycle::report(&engine)?),
+            };
+        }
         Command::Harnesses => return print(afterrun_core::harnesses::catalog()),
         Command::Memories => return print(Engine::open()?.memories()?),
         Command::AnalyzeMemories { ids, confirm } => {

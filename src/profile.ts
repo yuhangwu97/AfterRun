@@ -70,3 +70,48 @@ export function distribution(data: ReturnType<typeof profile>, tool: string) {
     peaks: hourly.flatMap((count, h) => high > 0 && count === high ? [h] : []),
   }
 }
+
+// A primary file can move to a later date on the next scan. Compare the
+// distribution within one snapshot, never sums across snapshots. Omit the
+// scan day from both weeks so that the last partial day cannot skew them.
+export function behavior(scan: Scan, tool: string, span: 7 | 30) {
+  const history = profile(scan, 30)
+  const rows = history.tools.filter(row => !tool || row.name === tool)
+  if (!rows.length) return
+  const partial = history.missing || scan.warnings.length > 0
+  const weekly = (start: number) => {
+    const dates = history.dates.slice(start, start + 7)
+    const bands = [0, 0, 0, 0]
+    const tools = rows.map(row => {
+      const week = row.values.slice(start, start + 7)
+      week.forEach(day => day.forEach((n, hour) => { bands[Math.floor(hour / 6)] += n }))
+      return { name: row.name, daily: week.map(sum) }
+    })
+    const files = sum(bands)
+    const interval = ['00:00–06:00', '06:00–12:00', '12:00–18:00', '18:00–24:00']
+      .find((_, i) => bands[i] > files / 2)
+    return {
+      range: dates[0].slice(5) + ' – ' + dates[6].slice(5),
+      days: dates.filter((_, i) => tools.some(row => row.daily[i] > 0)).length,
+      files, interval,
+      counts: tools.map(row => ({ name: row.name, count: sum(row.daily) })),
+    }
+  }
+  const recent = weekly(history.dates.length - 8)
+  const prior = weekly(history.dates.length - 15)
+  const delta = recent.files - prior.files
+  const comparable = !partial && [recent, prior].every(week => week.days >= 3 && week.files >= 5)
+  const moves = recent.counts.map(({ name, count }, i) => ({ name, delta: count - prior.counts[i].count }))
+    .filter(move => Math.sign(move.delta) === Math.sign(delta))
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+  const driver = comparable && delta !== 0 && rows.length > 1 && moves[0]?.delta !== moves[1]?.delta
+    ? moves[0] : undefined
+  // Same-day observations do not indicate concurrent use, shared projects
+  // or duplicate work. Filtering keeps dates that include the chosen tool.
+  const overlap = history.dates.flatMap((date, i) => {
+    if (i < history.dates.length - span) return []
+    const names = history.tools.filter(row => sum(row.values[i]) > 0).map(row => row.name)
+    return names.length >= 2 && (!tool || names.some(name => name === tool)) ? [{ date, names }] : []
+  }).reverse()
+  return { recent, prior, delta, driver, partial, comparable, overlap, multiple: history.tools.length > 1 }
+}

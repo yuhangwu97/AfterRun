@@ -6,7 +6,7 @@ import { bytes, categoryName, color, delta, shortPath, stamp, t, toolName } from
 import Forecast from './Forecast.vue'
 import { observations } from './forecast'
 
-const emit = defineEmits<{ settings: []; reviewTool: [tool: string] }>()
+const emit = defineEmits<{ settings: []; reviewTool: [tool: string]; navigate: [index: number] }>()
 const range = ref(7)
 const measure = ref<'forecast'|'tools'|'free'>('forecast')
 const index = ref(-1)
@@ -121,6 +121,10 @@ const rebounds = computed(() => latestGroups.value.flatMap(g => {
       </div>
     </div>
 
+    <div v-if="measure === 'free'" class="inline">
+      <small class="grow">{{ t('整盘可用空间也受构建、应用和系统数据影响。','Builds, apps and system data also change available space.') }}</small>
+      <button class="link" @click="emit('navigate', 15)">{{ t('查找增长来源', 'Inspect disk changes') }} →</button>
+    </div>
     <p v-if="partial" class="inline warning caution" role="status">
       <CircleAlert :size="15"/>{{ t('最近一次扫描不完整，未计入趋势。空间概览中的数据可能不同。', 'The latest scan was incomplete and is excluded here. Storage may show different values.') }}
     </p>

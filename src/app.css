@@ -109,6 +109,7 @@ aside {
   border-right: 1px solid var(--border); user-select: none;
 }
 aside > * { flex: none }
+aside > nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: 3px; margin-inline: -3px }
 .brand, .privacy, nav button, .row, header, .inline, .actions, .banner, .toast, .section-title, .action-bar { display: flex; align-items: center }
 .brand { gap: 10px; font-size: 17px; line-height: 1.24; letter-spacing: -.035em; font-weight: 650; padding: 17px 9px 14px }
 .brand svg { filter: drop-shadow(0 2px 3px #01499a22); width: 36px; height: 36px }

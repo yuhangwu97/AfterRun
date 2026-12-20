@@ -256,6 +256,7 @@ impl Rows {
             .separator()
             .text("daily", t("AI 开发日报", "AI daily report"))
             .text("profile", t("使用画像", "Usage profile"))
+            .text("growth", t("磁盘增长归因", "Disk changes"))
             .text("diagnosis", t("空间诊断", "Space diagnosis"))
             .text(
                 "archive",
@@ -310,6 +311,7 @@ pub(super) fn install(app: &AppHandle, cfg: &Settings) -> tauri::Result<()> {
                 "archive" => 12,
                 "diagnosis" => 13,
                 "profile" => 14,
+                "growth" => 15,
                 _ => return,
             };
             show(app);

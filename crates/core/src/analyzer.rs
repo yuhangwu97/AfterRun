@@ -39,9 +39,9 @@ extern "C" {
     fn setiopolicy_np(kind: i32, scope: i32, policy: i32) -> i32;
 }
 
-struct LocalOnly(i32);
+pub(crate) struct LocalOnly(i32);
 impl LocalOnly {
-    fn enter() -> Result<Self> {
+    pub(crate) fn enter() -> Result<Self> {
         // SAFETY: integer-only Darwin API. Synchronous functions keep this
         // private guard on the invoking thread, including early returns.
         let prior = unsafe { getiopolicy_np(MATERIALIZE, THREAD) };

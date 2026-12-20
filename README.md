@@ -6,7 +6,7 @@
 <p align="center"><strong>Your coding agent finished. What stayed on your Mac?</strong></p>
 <p align="center">
   <a href="https://yuhangwu97.github.io/AfterRun/">Product tour</a> ·
-  <a href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.9.1/AfterRun-0.9.1-macOS-arm64.dmg">Download DMG</a> ·
+  <a href="https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.0/AfterRun-0.10.0-macOS-arm64.dmg">Download DMG</a> ·
   <a href="#build-on-macos">Build on macOS</a> ·
   <a href="docs/HARNESSES.md">Supported tools</a> ·
   <a href="README.zh-CN.md">简体中文</a>
@@ -21,6 +21,18 @@ AfterRun shows what Codex, Claude Code, Cursor and other coding tools leave on y
 </p>
 
 <p align="center">macOS 13+ · English and Simplified Chinese · No account or telemetry · <a href="LICENSE">Apache 2.0</a></p>
+
+## Why did free space drop after a cleanup?
+
+Open **Disk changes** from the menu bar. Scan before a build and again when it finishes. Compare free space across your startup disk, then find the project, session database or log that grew. Check process writes during the scan and see which processes still hold a writable handle to a growing file. Rewriting the same blocks can generate considerable I/O without taking much extra space.
+
+The first run establishes a baseline. Coverage includes accessible system, app, project, temporary and swap data on the startup disk. One local baseline and the last report include selected paths. Clear both from the same page. [Coverage and CLI](docs/DISK-GROWTH.md)
+
+| Question | Where to look |
+| --- | --- |
+| Which agents updated more sessions lately? | **Usage profile** compares two full weeks of last updates and shows tools active on the same dates. |
+| Which project used the most tokens? | [Project costs](docs/PROJECT-COSTS.md) separates priced and unpriced usage. Import totals or approve a one-time local read of Codex and Claude Code usage. |
+| Which sessions need another look? | [Session review](docs/SESSION-LIFECYCLE.md) filters by activity, linked outputs and archive status. Mark an item to keep in mind or snooze it for seven days. Labels leave cleanup rules unchanged. |
 
 ## Gigabytes on disk and nothing to clean?
 
@@ -70,13 +82,13 @@ Run `afterrun digest` to read local daily activity. The report lists file alloca
 
 ## Build on macOS
 
-[Download the Apple Silicon DMG](https://github.com/yuhangwu97/AfterRun/releases/download/v0.9.1/AfterRun-0.9.1-macOS-arm64.dmg) · [CLI, checksums and release notes](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.9.1)
+[Download the Apple Silicon DMG](https://github.com/yuhangwu97/AfterRun/releases/download/v0.10.0/AfterRun-0.10.0-macOS-arm64.dmg) · [CLI, checksums and release notes](https://github.com/yuhangwu97/AfterRun/releases/tag/v0.10.0)
 
 Open the DMG and drag AfterRun to Applications. This preview requires macOS 13+ and is signed ad hoc without Apple notarization. macOS may block first launch. On Intel Macs, build from source.
 
 ### From source
 
-**0.9.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
+**0.10.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -92,7 +104,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.9.1 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.10.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 

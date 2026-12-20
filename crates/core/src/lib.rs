@@ -11,16 +11,19 @@ mod custom;
 pub mod daily_costs;
 pub mod digest;
 mod engine;
+pub mod growth;
+mod growth_process;
 pub mod harnesses;
 pub mod memories;
 pub mod model_trash;
 pub mod monitor;
+pub mod project_costs;
 pub mod resources;
 pub mod scan;
 pub mod storage;
 pub mod tasks;
 mod usage;
-pub use engine::{archive, diagnosis, Engine, UsageFiles};
+pub use engine::{archive, diagnosis, lifecycle, Engine, UsageFiles};
 pub use usage::Usage;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

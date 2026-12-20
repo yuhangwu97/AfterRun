@@ -27,7 +27,7 @@ pub struct Usage {
 // The scanner already binds each ID to its documented root. Match only
 // immediate session files in the expected layout, never nested exports,
 // archived rollouts, Claude subagents or database sidecars.
-fn primary_session(group_id: &str, relative: &Path) -> bool {
+pub(crate) fn primary_session(group_id: &str, relative: &Path) -> bool {
     let (Some(folder), Some(name)) = (relative.parent(), relative.file_name()) else {
         return false;
     };
