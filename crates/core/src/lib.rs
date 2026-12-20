@@ -20,7 +20,7 @@ pub mod scan;
 pub mod storage;
 pub mod tasks;
 mod usage;
-pub use engine::{archive, Engine, UsageFiles};
+pub use engine::{archive, diagnosis, Engine, UsageFiles};
 pub use usage::Usage;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

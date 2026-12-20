@@ -43,6 +43,8 @@ enum Command {
     Wrap(wrap::Wrap),
     /// Scan known tool directories. Prints the preview ID and eligible file IDs.
     Scan,
+    /// Explain Codex and Antigravity allocations without reading file bodies.
+    Diagnose,
     /// Summarize cold files suitable for transparent compression. No paths or file bodies.
     ArchivePreview {
         #[arg(long, default_value_t = 7)]
@@ -58,6 +60,9 @@ enum Command {
         days: u32,
         #[arg(long = "group", required = true)]
         groups: Vec<String>,
+        /// Restrict Antigravity groups to opaque task IDs from the same preview.
+        #[arg(long = "task")]
+        tasks: Vec<String>,
         #[arg(long,value_parser=["trial","pack","restore"])]
         operation: String,
         #[arg(long, required = true)]
@@ -117,7 +122,7 @@ enum Command {
     /// Preview a path-free report. Sends record local usage. Requires --model and --confirm STAMP to send.
     Advice {
         /// Checkup inspects document metadata and MCP declarations without a disk scan.
-        #[arg(long, default_value="space",value_parser=["space","growth","schedule","checkup","archive"])]
+        #[arg(long, default_value="space",value_parser=["space","growth","schedule","checkup","archive","diagnosis"])]
         focus: String,
         #[arg(long)]
         model: Option<String>,
@@ -332,11 +337,13 @@ fn main() -> Result<()> {
     let mut e = Engine::open()?;
     match args.command {
         Command::Scan => print(e.scan()?),
+        Command::Diagnose => print(afterrun_core::diagnosis::report(&e)?),
         Command::ArchivePreview { days, restore } => print(e.archive_preview(days, restore)?),
         Command::Archive {
             stamp,
             days,
             groups,
+            tasks,
             operation,
             confirm,
         } => print(e.archive_run(
@@ -344,6 +351,7 @@ fn main() -> Result<()> {
                 stamp,
                 days,
                 groups,
+                tasks,
                 operation,
                 confirm,
             },

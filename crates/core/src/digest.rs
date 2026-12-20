@@ -20,6 +20,8 @@ pub struct Report {
 struct Allocation {
     reduced: u64,
     expanded: u64,
+    operations: usize,
+    last_reduction_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -135,8 +137,12 @@ pub fn report(engine: &Engine, action: &str) -> Result<Report> {
     let mut archives = BTreeMap::<String, Allocation>::new();
     for (at, before, after) in crate::archive::recent(engine)? {
         let day = local_day(at)?;
-        if before != after && in_range(&day) {
+        if before != after && at <= now.timestamp() && in_range(&day) {
             let row = archives.entry(day).or_default();
+            row.operations += 1;
+            if before > after {
+                row.last_reduction_at = row.last_reduction_at.max(Some(at));
+            }
             row.reduced += before.saturating_sub(after);
             row.expanded += after.saturating_sub(before);
         }

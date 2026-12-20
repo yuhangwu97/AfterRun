@@ -27,7 +27,11 @@ Open **Storage → Breakdown**. Separate Codex databases from conversations and 
 
 **Keep the history. Measure the savings.** Open [Smart archive](docs/ARCHIVE.md), choose a category and click **Try first**. AfterRun compresses temporary copies on this Mac. The trial estimates savings without replacing originals. **Compress selected** needs a separate confirmation. Compare the reduction in file allocation with the change in free space across the volume.
 
-Eligible categories cover specific Antigravity task logs and step outputs, Codex plugin catalog caches and already archived Codex conversations. Databases, active sessions and projects stay excluded. Optional **AI priorities** ranks whole categories using fixed labels and byte totals. The model cannot pick files.
+**Start with Space diagnosis.** Expand Codex or Antigravity to see which databases, transcripts, generated logs, outputs and media account for the most space. Each row explains what to preserve, review, try compressing or check for cleanup. Run `afterrun diagnose` after a scan for the same breakdown.
+
+**Choose individual tasks.** Antigravity transcripts and their chunks require at least seven idle days and separate selection. Generated logs, step outputs, Codex catalog caches and archived conversations have independent rules. Databases, active sessions and projects stay excluded. Optional [7-day review](docs/AI-ADVICE.md) shares only fixed prompts, category labels, byte totals and candidate counts. The model cannot pick files.
+
+**Track what grows back.** In the daily report, compare compression, expansion and the net allocation change over 7 or 30 days. Growth across shared folders needs two complete scan days after the last compression.
 
 ## A day of coding at a glance
 
@@ -59,7 +63,7 @@ Run `afterrun digest` to read local daily activity. The report lists file alloca
 
 ## Build on macOS
 
-**0.7.1 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
+**0.8.0 preview.** Use a regular account on macOS 13 or later with Xcode Command Line Tools, Rust and Cargo, Node.js 22.12+ and Corepack. See [local build notes](docs/VERIFICATION.md).
 
 ```sh
 git clone https://github.com/yuhangwu97/AfterRun.git
@@ -75,7 +79,7 @@ Open the DMG and drag **AfterRun** to Applications. The build targets your Mac's
 <details>
 <summary>Upgrading an existing installation</summary>
 
-Update the app and CLI together and rescan. Version 0.7.1 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
+Update the app and CLI together and rescan. Version 0.8.0 retains schema 3 for scan state and keeps compression records in a separate database. Saving preferences, protecting a group or adding a folder upgrades a 0.2.0 database to schema 3. Older binaries cannot open it.
 
 Upgrading from 0.1.0 preserves preferences, history and tasks, clears the scan preview and prevents downgrade. To allow cleanup on a task finished with 0.1.0, review, reopen and finish it again.
 

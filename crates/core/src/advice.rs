@@ -113,6 +113,131 @@ struct ArchiveCategory {
 struct ArchiveRanking {
     zh: bool,
     rows: Vec<ArchiveCategory>,
+    screened: bool,
+}
+
+/// Pair scan evidence with a freshly screened, seven-day batch. Neither
+/// model input nor output includes free-form labels, file names or task IDs.
+pub(crate) fn diagnose(
+    scan: &Scan,
+    report: &crate::diagnosis::Report,
+    plan: &crate::archive::Preview,
+    zh: bool,
+) -> Result<Preview> {
+    use crate::diagnosis::Kind;
+    ensure!(
+        !report.partial && plan.pending == 0,
+        "请先完成扫描，检查未完成的归档 · Complete a fresh scan and check pending archives."
+    );
+    let t = |cn, en| if zh { cn } else { en };
+    let mut message = t(
+        "按收益和恢复风险为人工试压排序。先考虑可再生成的日志，慎重对待敏感会话。以下列出总占用、7 天未改动量、当前批次候选占用（字节）和文件数。候选量不能当作节省量。",
+        "Rank for manual compression review by benefit and recovery risk. Prefer replaceable logs and be careful with chats. Columns: allocated bytes, unchanged for 7 days, screened batch bytes, file count. Savings unknown."
+    ).to_owned();
+    let mut rows = Vec::new();
+    for (code, root, kind, parts, groups, title, guidance) in [
+        (
+            "generated",
+            "harness-antigravity-app",
+            "brain",
+            &[Kind::Logs, Kind::Outputs][..],
+            &["logs", "outputs", "small"][..],
+            t("Antigravity 运行日志和输出", "Antigravity logs and output"),
+            t(
+                "先核对生成日志和步骤输出，跳过仍在写入的任务。",
+                "Review generated files first. Skip active tasks.",
+            ),
+        ),
+        (
+            "transcript",
+            "harness-antigravity-app",
+            "brain",
+            &[Kind::Transcript][..],
+            &["transcripts", "chunks"][..],
+            t("Antigravity 历史文字记录", "Antigravity transcripts"),
+            t(
+                "含会话正文。按闲置任务独立选择，保留数据库和交付物。",
+                "Sensitive. Select idle tasks individually. Keep databases and deliverables.",
+            ),
+        ),
+        (
+            "catalog",
+            "codex-cache",
+            "cache",
+            &[Kind::Catalog][..],
+            &["catalog"][..],
+            t("Codex 插件目录索引", "Codex catalog"),
+            t(
+                "仅核对可重建索引，保留插件。",
+                "Review only the rebuildable index. Keep plugins.",
+            ),
+        ),
+        (
+            "archived",
+            "codex-archive",
+            "archive",
+            &[Kind::Transcript][..],
+            &["archived"][..],
+            t("Codex 已归档会话", "Codex archived chats"),
+            t(
+                "含会话正文，仅核对已归档且不再编辑的记录。",
+                "Sensitive. Review archived, idle chats only.",
+            ),
+        ),
+    ] {
+        let Some(source) = report
+            .rows
+            .iter()
+            .find(|r| r.group_id == root && r.kind == kind && !r.protected)
+        else {
+            continue;
+        };
+        let (total, idle) = source
+            .parts
+            .iter()
+            .filter(|p| parts.contains(&p.kind))
+            .fold((0u64, 0u64), |(a, b), p| {
+                (a.saturating_add(p.bytes), b.saturating_add(p.idle_bytes))
+            });
+        let (bytes, count) = groups
+            .iter()
+            .filter_map(|id| plan.groups.get(*id))
+            .fold((0, 0), |(a, b), g| (a + g.bytes, b + g.files));
+        if total == 0 || bytes == 0 {
+            continue;
+        }
+        message.push_str(&format!(
+            "\n{}. {title} · {total} / {idle} / {bytes} / {count}",
+            char::from(b'A' + rows.len() as u8)
+        ));
+        rows.push(ArchiveCategory {
+            code,
+            title,
+            guidance,
+            bytes,
+        });
+    }
+    ensure!(rows.len()>=2, "当前可比候选不足两类，直接核对归档清单即可 · Fewer than two screened groups. Review locally.");
+    let n = rows.len();
+    let letters = (0..n)
+        .map(|i| char::from(b'A' + i as u8).to_string())
+        .collect::<Vec<_>>();
+    let list = letters.join(" ");
+    if zh {
+        message.push_str(&format!("\n按核对优先级对 {list} 做完整排序。答案必须恰好包含 {} 各一次，共 {n} 个字母。只输出这 {n} 个字母的全排列。", letters.join("、")));
+    } else {
+        message.push_str(&format!("\nRank {list} in full. Return only a permutation of these {n} letters, each exactly once."));
+    }
+    Ok(scan_preview(
+        scan,
+        "diagnosis",
+        message,
+        Some(Ranking::Archive(ArchiveRanking {
+            zh,
+            rows,
+            screened: true,
+        })),
+    ))
 }
 
 impl ArchiveRanking {
@@ -171,7 +296,11 @@ impl ArchiveRanking {
                 t("仅限已归档会话。确认无需频繁使用后，手动选择并先试压。", "Archived sessions only. Manually select infrequently used records and try compression first."));
         }
         ensure!(rows.len() >= 2, "可核对的归档分类不足两类，请直接查看智能归档，未发送请求 · Fewer than two categories. Review Smart archive locally. Nothing sent.");
-        Ok(Self { zh, rows })
+        Ok(Self {
+            zh,
+            rows,
+            screened: false,
+        })
     }
 
     fn message(&self) -> String {
@@ -210,7 +339,10 @@ impl ArchiveRanking {
             ordered.push(row.code);
         }
         ensure!(ordered.len() == self.rows.len(), INVALID);
-        let mut lines = vec![if self.zh {
+        let mut lines = vec![if self.screened {
+            if self.zh {"模型核对顺序 · 仅统计 7 天方案本批候选。请先试压核对实际收益。"}
+            else {"AI review order · Current seven-day batch only. Try compression to measure savings."}
+        } else if self.zh {
             "模型建议的核对顺序 · 容量为本机分类总占用。请在智能归档中试压，核实可节省空间。数据库和活跃会话始终受保护。"
         } else {
             "Model review order · Sizes cover whole categories. Try compression in Smart archive to measure potential savings. Databases and active sessions remain protected."

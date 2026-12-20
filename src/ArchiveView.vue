@@ -10,7 +10,8 @@ import { bytes, delta, stamp, t } from './display'
 type Group = { files:number; bytes:number; logical:number }
 type Action = 'trial'|'pack'|'restore'
 type Result = { at:number; operation:Action; files:number; before:number; after:number; reductions?:Record<string,number>; skipped:number; ineffective:number; interrupted:boolean; stopped:boolean; refreshed:boolean; saved:boolean; free_change:number|null }
-type Plan = { stamp:string; groups:Record<string,Group>; skipped:number; pending:number; truncated:boolean; history:Result[] }
+type Task = {modified:number; groups:Record<string,Group>}
+type Plan = { stamp:string; groups:Record<string,Group>; all_groups:Record<string,Group>; tasks:Record<string,Task>; skipped:number; pending:number; truncated:boolean; history:Result[] }
 const props = defineProps<{refreshKey?:number}>()
 defineEmits<{archiveAdvice:[]; navigate:[page:number]}>()
 const plan = shallowRef<Plan>()
@@ -18,6 +19,23 @@ const result = shallowRef<Result>()
 const days = ref(7)
 const restore = ref(false)
 const chosen = ref<string[]>([])
+const limitTasks = ref(false)
+const taskIds = ref<string[]>([])
+const taskLimit = ref(12)
+const codex = (id:string) => id==='catalog' || id==='archived'
+const taskOnly = computed(()=>chosen.value.length>0 && !chosen.value.some(codex))
+const byTask = computed(()=>Object.entries(plan.value?.tasks ?? {}).map(([id,task])=>{
+  const part = chosen.value.flatMap(key=>task.groups[key] ? [task.groups[key]!] : [])
+  const bytes = part.reduce((a,g)=>a+g.bytes,0)
+  return {id, modified:task.modified, part, bytes, files:part.reduce((a,g)=>a+g.files,0)}
+}).filter(row=>row.files).sort((a,b)=>b.bytes-a.bytes))
+const scopedTasks = computed(()=>byTask.value.filter(row=>taskIds.value.includes(row.id)))
+function resetTasks() {
+  taskIds.value=[]
+  taskLimit.value=12
+  if(!taskOnly.value)limitTasks.value=false
+  result.value=undefined
+}
 const progress = ref([0,0] as [number,number])
 const mode = ref<Action>()
 const stopping=ref(false)
@@ -28,14 +46,19 @@ async function stop() {
 const captions = computed<Record<string,[string,string]>>(() => ({
   logs:[t('Antigravity · 任务日志','Antigravity · Task logs'),t('只检查闲置任务的运行日志，保留对话正文和数据库。','Idle task logs only. Transcripts and databases stay untouched.')],
   outputs:[t('Antigravity · 步骤输出','Antigravity · Step output'),t('只处理工具生成的 output.txt，跳过截图和交付物。','Only generated output.txt files. Images and deliverables stay intact.')],
+  small:[t('Antigravity · 小型日志与输出','Antigravity · Small logs and output'),t('64–128 KiB 的运行日志和步骤输出，逐个核算收益。','Generated logs and step output from 64 to 128 KiB. Savings checked per file.')],
+  transcripts:[t('Antigravity · 历史任务文字记录','Antigravity · Task transcripts'),t('含对话正文。只核对闲置至少 7 天的任务，可按任务缩小范围。','Contains conversation text. Review tasks idle for at least 7 days. Narrow by task below.')],
+  chunks:[t('Antigravity · 历史记录分块','Antigravity · Transcript chunks'),t('含对话正文。保留原路径和文件结构，文件较多时耗时较长。','Contains conversation text. Files stay in place. Large batches may take time.')],
   catalog:[t('Codex · 插件目录缓存','Codex · Catalog cache'),t('只检查远程目录索引，已安装的插件不受影响。','Only remote catalog indexes. Installed plugins are unaffected.')],
   archived:[t('Codex · 已归档会话','Codex · Archived conversations'),t('含会话正文，建议先退出 Codex。活跃会话始终排除。','Contains chat text. Quit Codex first. Active chats are excluded.')],
 }))
 const rows = computed(() => Object.entries(plan.value?.groups ?? {}).sort(([,a],[,b])=>b.bytes-a.bytes))
-const selected = computed(() => rows.value.filter(([id]) => chosen.value.includes(id)))
-const total = computed(() => selected.value.reduce((n,[,g])=>n+g.bytes,0))
-const logical = computed(() => selected.value.reduce((n,[,g])=>n+g.logical,0))
-const files = computed(() => selected.value.reduce((n,[,g])=>n+g.files,0))
+const all = computed(() => Object.values(plan.value?.all_groups ?? {}).reduce((a,g)=>({files:a.files+g.files,bytes:a.bytes+g.bytes}),{files:0,bytes:0}))
+const selected = computed(() => limitTasks.value ? scopedTasks.value.flatMap(row=>row.part)
+  : rows.value.filter(([id])=>chosen.value.includes(id)).map(([,g])=>g))
+const total = computed(() => selected.value.reduce((n,g)=>n+g.bytes,0))
+const logical = computed(() => selected.value.reduce((n,g)=>n+g.logical,0))
+const files = computed(() => selected.value.reduce((n,g)=>n+g.files,0))
 const latest = computed(() => result.value ?? (restore.value ? undefined : plan.value?.history[0]))
 const available = computed(() => rows.value.reduce((a,[,g])=>({
   files:a.files+g.files, bytes:a.bytes+g.bytes, logical:a.logical+g.logical,
@@ -52,6 +75,7 @@ function load() {
   deferred=false
   stale.value=false
   chosen.value=[]
+  resetTasks()
   result.value=undefined
   plan.value=undefined
   void run('archive-preview',async () => {
@@ -86,8 +110,13 @@ onUnmounted(()=>{gone=true;removeListener?.()})
 async function execute(operation:Action) {
   const current=plan.value
   if (!current || stale.value || pending.value || !files.value || current.pending) return
-  const groups=[...chosen.value]
+  const tasks=limitTasks.value ? scopedTasks.value.map(row=>row.id) : []
+  if(limitTasks.value && !tasks.length) return
+  const groups=chosen.value.filter(key=>!limitTasks.value || tasks.some(id=>current.tasks[id]?.groups[key]))
+  const sensitive=groups.some(g=>['archived','transcripts','chunks'].includes(g))
   const summary=groups.map(k=>captions.value[k]?.[0]).join(' · ')+'\n'+count(files.value)+' · '+bytes(total.value)
+    +(tasks.length?' · '+t(tasks.length+' 个指定任务',tasks.length+' selected tasks'):'')
+    +(sensitive?'\n'+t('所选资料包含会话正文。请先退出相关工具，确认保留可用备份。','Includes conversation text. Quit the source tool first and keep a separate backup.'):'')
   const detail=operation==='trial'?t('仅在私有临时目录创建、校验和移除压缩副本。不会替换原件，也不会释放空间。','Private copies are compressed, checked and removed. No originals change and no space is reclaimed.')
     :t('逐个校验内容后原位替换。保留路径、内容、权限和修改时间，文件标识和创建时间可能变化。占用中或已变化的文件会跳过。','Files are replaced after verification. Path, bytes, permissions and modification time stay the same. Identity and creation time can change. Busy or changed files are skipped.')
   if(!await ask({
@@ -100,11 +129,13 @@ async function execute(operation:Action) {
   mode.value=operation
   await run('archive',async()=>{
     result.value=undefined
-    const request={stamp:current.stamp,days:days.value,groups,operation,confirm:true}
+    const request={stamp:current.stamp,days:days.value,groups,tasks,operation,confirm:true}
     const response=await invoke<Result>('archive_run',{request})
     result.value=response
     if(operation!=='trial'){
       chosen.value=[]
+      taskIds.value=[]
+      limitTasks.value=false
       plan.value=undefined
       try{ accept(await api.state()) }catch{ syncFailed.value=true }
       plan.value=await invoke<Plan>('archive_preview',{days:days.value,restore:restore.value})
@@ -171,20 +202,36 @@ async function execute(operation:Action) {
     <div v-if="plan && rows.length">
       <div class="section-title">
         <h2>{{restore?t('选择要还原的类别','Choose categories to expand'):t('按类别核对','Review by category')}}</h2>
-        <small>{{t('按当前占用排序','By current allocation')}}</small>
+        <small>{{plan.truncated?t('本批 ','Batch '):''}}{{count(available.files)}} · {{bytes(available.bytes)}}</small>
       </div>
+      <p v-if="plan.truncated" class="batch">{{t('总候选 ','All candidates ')}}{{count(all.files)}} · {{bytes(all.bytes)}} · {{t('每批最多 2,000 个，按类别优先列出大文件。仅处理本批勾选项。','Up to 2,000 per batch, largest first in each category. Only this batch is selectable.')}}</p>
       <div class="panel list">
         <label class="row" v-for="[id,row] in rows" :key="id">
-          <input type="checkbox" :value="id" :disabled="!!pending" v-model="chosen" @change="result=undefined">
+          <input type="checkbox" :value="id" :disabled="!!pending || (limitTasks && codex(id))" v-model="chosen" @change="resetTasks">
           <span class="item-text grow"><strong>{{captions[id]?.[0]}}</strong><small>{{captions[id]?.[1]}}</small></span>
           <span class="right"><b>{{bytes(row.bytes)}}</b><small>{{count(row.files)}}</small></span>
         </label>
       </div>
+      <div v-if="taskOnly" class="panel list task-picker">
+        <label class="row"><input type="checkbox" v-model="limitTasks" :disabled="!!pending" @change="resetTasks">
+          <span class="item-text"><strong>{{t('仅处理指定的 Antigravity 任务','Limit to selected Antigravity tasks')}}</strong>
+            <small>{{t('共 '+byTask.length+' 个任务。编号仅供本机核对，时间取库与候选文件中较晚的修改时间。',byTask.length+' tasks. Local IDs, latest database or candidate modification.')}}</small>
+          </span>
+        </label>
+        <template v-if="limitTasks">
+          <label v-for="task in byTask.slice(0,taskLimit)" :key="task.id" class="row">
+            <input type="checkbox" :value="task.id" v-model="taskIds" :disabled="!!pending" @change="result=undefined">
+            <span class="item-text grow"><strong>{{stamp(task.modified)}}</strong><small>{{task.id}}</small></span>
+            <span class="right"><b>{{bytes(task.bytes)}}</b><small>{{count(task.files)}}</small></span>
+          </label>
+          <button v-if="byTask.length>taskLimit" class="link" @click="taskLimit+=24">{{t('显示更多任务','Show more tasks')}}</button>
+        </template>
+      </div>
+      <small v-if="!restore && days<7" class="note">{{t('历史任务文字记录和分块仅在 7 天及以上的方案中列出。','Task transcripts and chunks require a window of at least 7 days.')}}</small>
     </div>
     <div v-else-if="plan" class="inline zero"><CheckCircle2 class="good"/><span>{{restore?t('当前没有符合还原条件的文件。','No matching compressed files.'):t('当前范围内没有适合压缩的旧文件。','No old files suitable for compression in this range.')}}</span></div>
     <p v-else-if="!mode" class="inline zero"><LoaderCircle v-if="pending" class="spin"/>{{pending?t('正在核对本机文件元数据…','Checking metadata on this Mac…'):t('请重新分析。','Analyze again to retry.')}}</p>
-    <p v-if="plan?.truncated" class="inline warning"><CircleAlert/>{{t('仅列出最大的 2,000 个候选，处理后可再次分析。','Showing the largest 2,000 candidates. Analyze again after processing.')}}</p>
-    <p class="policy"><ShieldCheck/>{{t('保护数据库、活跃会话、图片和项目。仅读取已知目录，文件范围 128 KiB 至 256 MiB。压缩和还原都需要确认。','Databases, active chats, images and projects stay protected. Known folders only, 128 KiB to 256 MiB. Each action requires approval.')}}</p>
+    <p class="policy"><ShieldCheck/>{{t('保护数据库、活跃会话、图片和项目。只核对已知目录，单个文件 64 KiB 至 256 MiB。压缩和还原都需要确认。','Databases, active chats, images and projects stay protected. Known folders only, 64 KiB to 256 MiB. Each action requires approval.')}}</p>
     <small v-if="plan?.skipped">{{t('未纳入的活跃、受保护或不可读目录 · ','Active, protected or unreadable folders excluded · ')}}{{plan.skipped}}</small>
     <button class="link tasks" @click="$emit('navigate',6)">{{t('查看已结束的临时任务','Review finished task folders')}} · {{finished}}<ArrowRight/></button>
     <details v-if="plan?.history.length" class="past">
@@ -216,6 +263,8 @@ async function execute(operation:Action) {
 .changes summary { color:var(--link) }
 .changes div { margin-top:5px }
 .list { padding:0 16px }
+.task-picker { margin-top:12px; max-height:310px; overflow:auto }
+.batch { margin-bottom:10px; font-size:12px; line-height:1.5 }
 .row { padding:13px 0; gap:12px }
 .right { text-align:right }
 .right small { display:block }

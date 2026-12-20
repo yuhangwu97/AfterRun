@@ -962,6 +962,7 @@ impl Walker<'_> {
                 bytes,
                 stat.st_mtime,
                 self.result.at,
+                stat.st_flags,
             );
             if excluded || !eligible(root, path, self.settings, stat, self.result.at, dir) {
                 return;

@@ -7,7 +7,7 @@ import {
 import { api } from './api'
 import { accept, announce, ask, pending, question, rescan, run, scan, snapshot } from './store'
 import { bytes, color, delta, stamp, t, toolName } from './display'
-import { checkupDay, importedUsage, localDay, reportDays, storageDay, type DigestReport } from './digest'
+import { archiveWindow, checkupDay, importedUsage, localDay, reportDays, storageDay, type DigestReport } from './digest'
 
 const props = defineProps<{ refreshKey?: number }>()
 defineEmits<{ navigate: [index: number]; imports: [] }>()
@@ -24,6 +24,30 @@ const disk = computed(() => storageDay(snapshot.value!.points, now.value, day.va
 const partial = computed(() => scan.value?.warnings.length && localDay(scan.value.at) === day.value)
 const created = computed(() => snapshot.value!.tasks.filter(row => localDay(row.created_at) === day.value).length)
 const events = computed(() => report.value?.tasks[day.value])
+const span = ref<7 | 30>(7)
+const gains = computed(() => report.value && archiveWindow(report.value, snapshot.value!.points, now.value, day.value, span.value))
+const netLabel = computed(() => (gains.value?.net ?? 0) < 0 ? t('净增加', 'Net added') : t('净减少', 'Net saved'))
+const gainPeriod = computed(() => {
+  const g = gains.value
+  if (!g) return ''
+  return g.start + ' – ' + day.value + (g.clipped ? t('（部分日期）', ' (partial window)') : '')
+})
+const growthNote = computed(() => {
+  const g = gains.value
+  if (!g?.lastReduction) return t('这段时间没有压缩记录，无法比较后续变化。', 'No compression baseline in this period.')
+  if (g.samples < 2) return t(
+    `最近压缩后有 ${g.samples} 个完整扫描日，至少需要 2 个才能比较。当天多次扫描只取最后一次。`,
+    `Complete scan days since compression · ${g.samples} of 2 needed. Only the last complete scan per day counts.`)
+  if (!g.shared) return t('压缩后的首末扫描没有共同分组。', 'No shared groups in the first and last readings after compression.')
+  return t(
+    `压缩后对比 ${localDay(g.from)} 和 ${localDay(g.to)} 的 ${g.shared} 个共有分组，包含还原和其他写入。`,
+    `After compression · ${g.shared} matched groups from ${localDay(g.from)} to ${localDay(g.to)}. Includes expansions and other writes.`)
+})
+function barTitle(date: string, row: DigestReport['archives'][string] | undefined) {
+  return date + ' · ' + (row ? t(`压缩减少 ${bytes(row.reduced)} · 还原增加 ${bytes(row.expanded)} · 查看当天`,
+    `Saved ${bytes(row.reduced)} · Added ${bytes(row.expanded)} · View day`) : t('无记录', 'No record'))
+}
+const barHeight = (value: number, peak: number) => value ? Math.max(2, 17 * value / peak) + 'px' : '0'
 const allocation = computed(() => {
   const record = report.value?.archives[day.value]
   if (!record) return ''
@@ -67,6 +91,14 @@ const digest = computed(() => {
   } else lines.push(t('当天没有完整扫描。', 'No complete scan for the day.'))
   if (!report.value) return lines.join('\n')
   if (allocation.value) lines.push(allocation.value)
+  const g = gains.value
+  if (g?.operations) {
+    lines.push(gainPeriod.value + ' · ' + t(
+      `文件占用 · 压缩减少 ${bytes(g.reduced)} · 还原增加 ${bytes(g.expanded)}`,
+      `File allocation · Saved ${bytes(g.reduced)} · Added ${bytes(g.expanded)}`) +
+      ' · ' + netLabel.value + ' ' + bytes(Math.abs(g.net)) + t('（最近 90 条操作内）', ' (last 90 operations)'))
+    if (g.change !== null) lines.push(t('压缩后占用变化 ', 'Change after compression ') + delta(g.change) + ' · ' + growthNote.value)
+  }
   const e = events.value
   lines.push(t(
     `任务临时区新建 ${created.value} 次、结束 ${e?.finished ?? 0} 次（异常 ${e?.failed ?? 0} 次）、重开 ${e?.reopened ?? 0} 次`,
@@ -216,6 +248,49 @@ async function clearCounts() {
       {{ t(`曾移入废纸篓 ${moved} 项，未计为已释放空间`, `Moved to Trash (${moved}). Excluded from freed space.`) }}<ArrowRight/>
     </button>
 
+    <div class="section-title gains-heading">
+      <h2>{{ t('空间收益追踪', 'Archive savings') }}</h2>
+      <small>{{ gainPeriod }}</small>
+      <div class="segments end" role="group" :aria-label="t('截至日报日期的统计范围','Period ending on report date')">
+        <button :aria-pressed="span === 7" @click="span = 7">{{ t('7 天','7 days') }}</button>
+        <button :aria-pressed="span === 30" @click="span = 30">{{ t('30 天','30 days') }}</button>
+      </div>
+    </div>
+    <section class="panel gains">
+      <template v-if="gains?.operations">
+        <div class="gain-metrics">
+          <div><small>{{ netLabel }}</small>
+            <strong :class="{ good: gains.net > 0, warning: gains.net < 0 }">{{ bytes(Math.abs(gains.net)) }}</strong>
+          </div>
+          <div><small><i class="dot saved"/>{{ t('压缩减少','Compression') }}</small><strong>{{ bytes(gains.reduced) }}</strong></div>
+          <div><small><i class="dot added"/>{{ t('还原增加','Expansion') }}</small><strong>{{ bytes(gains.expanded) }}</strong></div>
+          <div><small>{{ t('压缩后占用变化','After compression') }}</small>
+            <strong>{{ gains.change === null ? '—' : delta(gains.change) }}</strong>
+          </div>
+        </div>
+        <div class="gain-days" :class="{ dense: gains.series.length > 7 }" role="group" :aria-label="t('按日查看压缩和还原记录','Review daily compression and expansion')">
+          <button v-for="({ date, record }, index) in gains.series" :key="date" :disabled="!record || !!pending"
+            :title="barTitle(date,record)" :aria-label="barTitle(date,record)" @click="select(date)">
+            <template v-if="record">
+              <i class="saved" :style="{ height: barHeight(record.reduced, gains.peak) }"/>
+              <i class="added" :style="{ height: barHeight(record.expanded, gains.peak) }"/>
+            </template>
+            <span v-if="gains.series.length <= 7 || index % 7 === 0">{{ date.slice(5).replace('-', '/') }}</span>
+          </button>
+        </div>
+        <p>{{ t(`本期 ${gains.operations} 次文件占用变化 · 取最近 90 条归档记录，整盘可用空间另计。`,
+          `Recorded changes · ${gains.operations} in this period from the last 90 archive operations. Volume free space is separate.`) }}</p>
+        <p>{{ growthNote }}</p>
+      </template>
+      <div v-else class="inline">
+        <div class="item-text">
+          <strong>{{ gains ? t('这段时间没有归档收益记录', 'No archive changes recorded in this period') : '—' }}</strong>
+          <small>{{ t('只统计最近 90 条操作中的实际压缩和还原。试压、移入废纸篓均不计入。', 'Counts compression and expansion in the last 90 operations. Trials and Trash are excluded.') }}</small>
+        </div>
+        <button class="link" :disabled="!!pending" @click="$emit('navigate', 12)">{{ t('智能归档', 'Archives') }}<ArrowRight/></button>
+      </div>
+    </section>
+
     <div class="section-title">
       <h2>{{ t('模型用量与费用', 'Model usage & costs') }}</h2>
       <small>{{ t('来源分开统计，估算以账单为准', 'Separate estimates by source. Check your bills.') }}</small>
@@ -303,6 +378,24 @@ async function clearCounts() {
 .activity { margin-top: 8px; color: var(--dim); flex-wrap: wrap; font-size: 12px }
 .activity strong { color: var(--ink) }
 .section-title { margin: 15px 0 8px }
+.gains-heading { flex-wrap: wrap; gap: 6px 12px }
+.gains { padding: 12px 15px }
+.gain-metrics { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; align-items: end }
+.gain-metrics strong { display: block; font-size: clamp(16px, 1.8vw, 20px); letter-spacing: -.03em }
+.gain-metrics .dot { margin-right: 5px }
+.saved { background: var(--green) }
+.added { background: var(--warning) }
+.gain-days { display: flex; gap: 3px; margin: 6px 0 18px }
+.gain-days button { height: 38px; flex: 1; min-width: 0; position: relative; padding: 0; box-shadow: none; border: 0; background: transparent; opacity: 1 }
+.gain-days span { position: absolute; top: 100%; color: var(--dim); font-size: 10.5px; font-weight: 400 }
+.gain-days.dense button:first-child span { left: 0 }
+.gain-days.dense button:last-child span { right: 0 }
+.gain-days button:not(:disabled):hover { background: var(--tint) }
+.gain-days button::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--border) }
+.gain-days i { display: block; position: absolute; width: 86%; max-width: 48px; border-radius: 2px }
+.gain-days .saved { bottom: 50% }
+.gain-days .added { top: calc(50% + 1px) }
+.gains p + p { margin-top: 0 }
 .row, .checkup { padding: 10px 15px }
 .row > .link { min-width: 88px; justify-content: flex-end }
 .row > .item-text small { margin-top: 1px }

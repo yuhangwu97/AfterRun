@@ -31,6 +31,7 @@ const CHANGED: &str =
     "文件或保护规则已变更，请重新分析 · Files or protections changed. Preview again.";
 const MAX_FILES: usize = 2000;
 const MIN: u64 = 128 * 1024;
+const SMALL: u64 = 64 * 1024;
 const MAX: u64 = 256 * 1024 * 1024;
 const AG: &str = ".gemini/antigravity";
 const CATALOG: &str = ".codex/cache/remote_plugin_catalog";
@@ -42,10 +43,27 @@ pub struct Group {
     pub bytes: u64,
     pub logical: u64,
 }
+impl Group {
+    fn add(&mut self, f: &Candidate) {
+        self.files += 1;
+        self.bytes += f.bytes;
+        self.logical += f.size;
+    }
+}
+
+#[derive(Default, Serialize)]
+pub struct TaskBatch {
+    pub modified: i64,
+    pub groups: BTreeMap<String, Group>,
+}
 #[derive(Serialize)]
 pub struct Preview {
     pub stamp: String,
     pub groups: BTreeMap<String, Group>,
+    /// Counts before the batch limit. These are never used for execution.
+    pub all_groups: BTreeMap<String, Group>,
+    /// Local opaque selectors. No task UUIDs or conversation paths.
+    pub tasks: BTreeMap<String, TaskBatch>,
     pub skipped: usize,
     pub truncated: bool,
     pub history: Vec<Outcome>,
@@ -75,6 +93,8 @@ pub struct Request {
     pub stamp: String,
     pub days: u32,
     pub groups: Vec<String>,
+    #[serde(default)]
+    pub tasks: Vec<String>,
     pub operation: String,
     pub confirm: bool,
 }
@@ -150,7 +170,7 @@ fn dir(home: &Path, path: &Path) -> Result<File> {
 fn is_number(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
-fn matches_group(group: &str, relative: &Path) -> bool {
+pub(super) fn matches_group(group: &str, relative: &Path) -> bool {
     let Some(name) = relative.to_str() else {
         return false;
     };
@@ -161,6 +181,16 @@ fn matches_group(group: &str, relative: &Path) -> bool {
             .and_then(|s| s.strip_suffix(".log"))
             .is_some_and(is_number),
         ("outputs", [".system_generated", "steps", n, "output.txt"]) => is_number(n),
+        (
+            "transcripts",
+            [".system_generated", "logs", "transcript.jsonl" | "transcript_full.jsonl"],
+        ) => true,
+        (
+            "chunks",
+            [".system_generated", "logs", "chunks", "transcript" | "transcript_full", file],
+        ) => file
+            .strip_suffix(".jsonl")
+            .is_some_and(|s| s.len() == 8 && is_number(s)),
         ("catalog", [file]) => file.strip_suffix(".json").is_some_and(|s| {
             s.len() == 16
                 && s.bytes()
@@ -184,6 +214,7 @@ struct Item {
     file: Candidate,
     /// The companion's identity is checked again before each exchange.
     companion: Option<(PathBuf, u64, i64, i64)>,
+    task: Option<String>,
 }
 
 fn idle(m: &fs::Metadata, cut: i64) -> bool {
@@ -198,6 +229,7 @@ struct Collector<'a> {
     device: u64,
     cut: i64,
     restore: bool,
+    history_allowed: bool,
     known: HashSet<String>,
     items: Vec<Item>,
     skipped: usize,
@@ -210,14 +242,19 @@ impl Collector<'_> {
         m: &fs::Metadata,
         companion: Option<&(PathBuf, u64, i64, i64)>,
     ) {
+        let minimum = if matches!(group, "small" | "chunks") {
+            SMALL
+        } else {
+            MIN
+        };
         if !idle(m, self.cut)
             || m.dev() != self.device
             || m.mode() & 0o7022 != 0
-            || !(MIN..=MAX).contains(&m.len())
+            || !(minimum..=MAX).contains(&m.len())
             || (if self.restore {
                 m.st_flags() != libc::UF_COMPRESSED || !self.known.contains(&token(path, m))
             } else {
-                m.st_flags() != 0 || m.blocks() * 512 < MIN
+                m.st_flags() != 0 || m.blocks() * 512 < minimum
             })
         {
             return;
@@ -238,6 +275,10 @@ impl Collector<'_> {
         self.items.push(Item {
             file,
             companion: companion.cloned(),
+            task: companion.map(|(path, ..)| {
+                let id = Sha256::digest(path.as_os_str().as_bytes());
+                format!("{id:x}")[..16].to_owned()
+            }),
         });
     }
 
@@ -324,15 +365,25 @@ impl Collector<'_> {
                 }
                 libc::S_IFREG => {
                     ensure!(stat.st_mtime <= self.cut, CHANGED);
-                    if stat.st_size < MIN as i64 {
+                    if stat.st_size < SMALL as i64 {
                         continue;
                     }
-                    for group in ["logs", "outputs"] {
+                    for group in ["logs", "outputs", "transcripts", "chunks"] {
+                        if !self.history_allowed && matches!(group, "transcripts" | "chunks") {
+                            continue;
+                        }
                         if matches_group(group, entry.strip_prefix(task)?) {
                             let m = entry.symlink_metadata()?;
                             if m.ino() == stat.st_ino {
+                                let group = if m.len() < MIN && matches!(group, "logs" | "outputs")
+                                {
+                                    "small"
+                                } else {
+                                    group
+                                };
                                 self.add(group, &entry, &m, Some(db))
                             }
+                            break;
                         }
                     }
                 }
@@ -375,6 +426,7 @@ impl Engine {
                 at - 86400 * i64::from(days)
             },
             restore,
+            history_allowed: restore || days >= 7,
             known: db
                 .prepare("SELECT token FROM compressed")?
                 .query_map([], |r| r.get::<_, String>(0))?
@@ -401,11 +453,38 @@ impl Engine {
                 .cmp(&a.file.bytes)
                 .then(a.file.id.cmp(&b.file.id))
         });
+        let mut all_groups = BTreeMap::<String, Group>::new();
+        for item in &walker.items {
+            all_groups
+                .entry(item.file.group_id.clone())
+                .or_default()
+                .add(&item.file);
+        }
         let truncated = walker.items.len() > MAX_FILES;
-        walker.items.truncate(MAX_FILES);
+        if truncated {
+            // One very large set of shards must not crowd out all other
+            // categories. Within each category retain largest items first.
+            let mut counts = BTreeMap::<String, usize>::new();
+            let mut ranked = walker
+                .items
+                .into_iter()
+                .map(|item| {
+                    let n = counts.entry(item.file.group_id.clone()).or_default();
+                    *n += 1;
+                    (*n, item)
+                })
+                .collect::<Vec<_>>();
+            ranked.sort_by_key(|(n, _)| *n);
+            walker.items = ranked
+                .into_iter()
+                .take(MAX_FILES)
+                .map(|(_, item)| item)
+                .collect();
+        }
         let mut hash = Sha256::new();
-        hash.update(format!("archive-v1/{days}/{at}/{restore}/"));
+        hash.update(format!("archive-v2/{days}/{at}/{restore}/"));
         let mut groups = BTreeMap::<String, Group>::new();
+        let mut tasks = BTreeMap::<String, TaskBatch>::new();
         for item in &walker.items {
             hash.update(item.file.id.as_bytes());
             if let Some((_, ino, t, n)) = &item.companion {
@@ -413,10 +492,18 @@ impl Engine {
                 hash.update(t.to_le_bytes());
                 hash.update(n.to_le_bytes());
             }
-            let g = groups.entry(item.file.group_id.clone()).or_default();
-            g.files += 1;
-            g.bytes += item.file.bytes;
-            g.logical += item.file.size;
+            groups
+                .entry(item.file.group_id.clone())
+                .or_default()
+                .add(&item.file);
+            if let (Some(id), Some((_, _, changed, _))) = (&item.task, &item.companion) {
+                let task = tasks.entry(id.clone()).or_default();
+                task.modified = task.modified.max(*changed).max(item.file.modified);
+                task.groups
+                    .entry(item.file.group_id.clone())
+                    .or_default()
+                    .add(&item.file);
+            }
         }
         let stage = self.data.join("archive-stage");
         let pending = if stage.try_exists()? {
@@ -429,6 +516,8 @@ impl Engine {
             Preview {
                 stamp: format!("{at}-{:x}", hash.finalize()),
                 groups,
+                all_groups,
+                tasks,
                 history,
                 pending,
                 skipped: walker.skipped,
@@ -466,13 +555,26 @@ impl Engine {
         ensure!(
             req.stamp == preview.stamp
                 && !req.groups.is_empty()
+                && (req.tasks.is_empty()
+                    || (req.groups.iter().all(|k| is_task_group(k))
+                        && req
+                            .tasks
+                            .iter()
+                            .all(|id| preview.tasks.get(id).is_some_and(|t| req
+                                .groups
+                                .iter()
+                                .any(|g| t.groups.contains_key(g))))))
                 && req.groups.iter().all(|k| preview.groups.contains_key(k)),
             CHANGED
         );
         let items = items
             .into_iter()
             .filter(|i| req.groups.contains(&i.file.group_id))
+            .filter(|i| {
+                req.tasks.is_empty() || i.task.as_ref().is_some_and(|id| req.tasks.contains(id))
+            })
             .collect::<Vec<_>>();
+        ensure!(!items.is_empty(), CHANGED);
         let stage = self.data.join("archive-stage");
         private_dir(&stage)?;
         ensure!(preview.pending==0,"请先检查未完成的归档副本 · Inspect interrupted archive copies in AfterRun/archive-stage");
@@ -549,9 +651,15 @@ impl Engine {
     }
 }
 
+fn is_task_group(group: &str) -> bool {
+    matches!(
+        group,
+        "logs" | "outputs" | "small" | "transcripts" | "chunks"
+    )
+}
 fn protected(cfg: &Settings, group: &str) -> bool {
     let ids: &[&str] = match group {
-        "logs" | "outputs" => &["harness-antigravity-app"],
+        group if is_task_group(group) => &["harness-antigravity-app"],
         "catalog" => &["codex-cache", "codex-state"],
         "archived" => &["codex-archive", "codex-state"],
         _ => return true,

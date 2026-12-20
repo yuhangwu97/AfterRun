@@ -10,7 +10,7 @@ interface Requests {
 }
 export interface DigestReport {
   requests: Record<string, Requests>
-  archives: Record<string, { reduced: number; expanded: number }>
+  archives: Record<string, { reduced: number; expanded: number; operations: number; last_reduction_at: number | null }>
   tasks: Record<string, { finished: number; failed: number; reopened: number }>
   imports: { source: string; day: string; tokens: number; usd: number | null }[]
   checkups: Record<string, Counts>
@@ -60,6 +60,43 @@ export function storageDay(points: Point[], now: number, day: string) {
   return {
     at: current.at, free: current.free, bytes: tools.reduce((n, tool) => n + tool.size, 0),
     tools, baseline: previous?.at, change, shared: shared.length, subset, driver: drivers[0],
+  }
+}
+
+// Include the chosen civil day. Local noon avoids a 24-hour assumption at DST boundaries.
+export function archiveWindow(report: DigestReport, points: Point[], now: number, day: string, span: 7 | 30) {
+  const oldest = new Date(now * 1000)
+  oldest.setDate(oldest.getDate() - 89)
+  const floor = localDay(oldest.getTime() / 1000)
+  const dates = Array.from({ length: span }, (_, i) => {
+    const date = new Date(day + 'T12:00:00')
+    date.setDate(date.getDate() + i + 1 - span)
+    return localDay(date.getTime() / 1000)
+  }).filter(date => date >= floor)
+  const series = dates.map(date => ({ date, record: report.archives[date] }))
+  let reduced = 0, expanded = 0, operations = 0, peak = 0, lastReduction = 0
+  for (const { record } of series) {
+    if (!record) continue
+    reduced += record.reduced
+    expanded += record.expanded
+    operations += record.operations
+    peak = Math.max(peak, record.reduced, record.expanded)
+    lastReduction = Math.max(lastReduction, record.last_reduction_at ?? 0)
+  }
+
+  // A scan records the last complete reading of a day. Comparing against a
+  // pre-compression reading would mix the original saving into later activity.
+  const readings = lastReduction ? observations(points, now)
+    .filter(p => p.at > lastReduction && localDay(p.at) <= day) : []
+  const first = readings[0], last = readings[readings.length - 1]
+  const shared = readings.length < 2 ? [] : Object.keys(first.groups)
+    .filter(key => last.groups[key] != null)
+  const change = shared.length
+    ? shared.reduce((sum, id) => sum + last.groups[id] - first.groups[id], 0) : null
+  return {
+    start: dates[0] ?? day, clipped: dates.length < span, series, peak, operations,
+    reduced, expanded, net: reduced - expanded, lastReduction,
+    samples: readings.length, from: first?.at, to: last?.at, shared: shared.length, change,
   }
 }
 

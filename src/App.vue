@@ -2,7 +2,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { Archive, CalendarDays } from 'lucide-vue-next'
+import { Archive, CalendarDays, ChartPie } from 'lucide-vue-next'
+import SpaceDiagnosis from './SpaceDiagnosis.vue'
 import DailyDigest from './DailyDigest.vue'
 import ArchiveView from './ArchiveView.vue'
 import {
@@ -57,13 +58,15 @@ const routes = [
     keywords: '工作 日报 总结 用量 成本 任务 趋势 记忆 mcp daily digest report usage' },
   { zh: '智能归档', en: 'Smart archive', icon: Archive, component: ArchiveView,
     keywords: '压缩 解压 释放空间 还原 保留日志 antigravity codex archive compress reclaim space restore' },
+  { zh: '空间诊断', en: 'Space diagnosis', icon: ChartPie, component: SpaceDiagnosis,
+    keywords: '深度诊断 分析 占用 数据库 文件 风险 归档 冷数据 antigravity codex cold history diagnosis' },
 ]
 const pages = computed(() => routes.map((item, index) => ({
   ...item, index, title: t(item.zh, item.en),
   shortcut: index < 10 ? '⌘' + ((index + 1) % 10) : '',
 })))
 const sections = computed(() => [
-  { name: t('空间与资源', 'Storage & resources'), ids: [0, 12, 1, 2, 3, 4] },
+  { name: t('空间与资源', 'Storage & resources'), ids: [0, 13, 12, 1, 2, 3, 4] },
   { name: t('AI 工作区', 'AI workspace'), ids: [11, 10, 5, 9] },
   { name: t('管理', 'Manage'), ids: [6, 7, 8] },
 ].map(section => ({ name: section.name, items: section.ids.map(id => pages.value[id]!) })))
@@ -74,6 +77,7 @@ const page = ref(0)
 const refreshKey = ref(0)
 const startWithCheckup = ref(false)
 const startWithArchive = ref(false)
+const startWithDiagnosis = ref(false)
 const startWithImports = ref(false)
 const startWithUsage = ref('')
 const syncSnapshot = useSnapshotSync()
@@ -90,6 +94,7 @@ async function navigate(index: number, tool = '', usage = '') {
   reviewTarget.value = index === 0 ? tool : ''
   startWithCheckup.value = index === 5 && tool === 'checkup'
   startWithArchive.value = index === 5 && tool === 'archive'
+  startWithDiagnosis.value = index === 5 && tool === 'diagnosis'
   startWithImports.value = index === 9 && tool === 'imports'
   startWithUsage.value = index === 0 ? usage : ''
   page.value = index
@@ -225,10 +230,10 @@ onUnmounted(() => {
         <button v-if="page !== 7" :disabled="!!pending" @click="navigate(7)">{{ t('查看记录', 'View History') }}</button>
       </div>
       <div v-if="pending && !['refresh', 'reveal'].includes(pending)" class="progress" role="progressbar" :aria-label="t('处理中','Working')" />
-      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : page === 11 || page === 12 ? { refreshKey } : {}"
+      <component v-if="snapshot" :is="current.component" v-bind="page === 5 ? { startWithCheckup, startWithArchive, startWithDiagnosis } : page === 0 ? { startWithUsage } : page === 9 ? { startWithImports } : page === 11 || page === 12 ? { refreshKey } : {}"
         @navigate="navigate($event)" @imports="navigate(9,'imports')" @archive="navigate(12)" @archive-advice="navigate(5,'archive')"
         @usage="navigate(0, '', $event)"
-        @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5)"
+        @history="navigate(7)" @settings="navigate(8)" @advice="navigate(5, page === 13 ? 'diagnosis' : '')" @diagnosis="navigate(13)"
         @checkup-advice="navigate(5, 'checkup')" @checkup="navigate(10)" @storage="navigate(0)"
         @review-tool="navigate(0, $event)" @analyzer="navigate(3)" @costs="navigate(9)" />
       <div v-else-if="pending" class="empty"><LoaderCircle class="spin" :size="26" />{{ t('正在读取本机记录…', 'Loading local history…') }}</div>

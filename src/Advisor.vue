@@ -6,12 +6,13 @@ import { ask, answer, pending, run, scan, snapshot, rescan, lastAdvice } from '.
 import { bytes, categoryName, stamp as displayTime, t, toolName } from './display'
 import { usageRows, guidance } from './usage'
 
-const props = defineProps<{startWithCheckup?: boolean; startWithArchive?: boolean}>()
-defineEmits<{storage: []; settings: []; costs: []; checkup: []; archive: []; reviewTool: [tool:string]; usage: [tool:string]}>()
+const props = defineProps<{startWithCheckup?: boolean; startWithArchive?: boolean; startWithDiagnosis?: boolean}>()
+defineEmits<{storage: []; settings: []; costs: []; checkup: []; archive: []; diagnosis: []; reviewTool: [tool:string]; usage: [tool:string]}>()
 type Preview = { stamp: string; message: string }
-const focus = ref(props.startWithCheckup ? 'checkup' : props.startWithArchive || (scan.value && !scan.value.candidates.length) ? 'archive' : 'space')
+const focus = ref(props.startWithDiagnosis ? 'diagnosis' : props.startWithCheckup ? 'checkup' : props.startWithArchive || (scan.value && !scan.value.candidates.length) ? 'archive' : 'space')
 const checkup = computed(() => focus.value === 'checkup')
 const archive = computed(() => focus.value === 'archive')
+const diagnosis = computed(() => focus.value === 'diagnosis')
 
 // These are whole categories from the existing scan. Only Smart archive can
 // determine file eligibility or measure savings. No files are selected here.
@@ -170,6 +171,15 @@ async function send() {
       </div>
       <p>{{ t('预览时会重新统计文档元数据和 MCP 声明。模型只能给已发现的问题排序，复核理由与操作提示由收工生成。','Preview recounts file metadata and MCP declarations. The model ranks existing findings. AfterRun provides the evidence and review steps.') }}</p>
     </div>
+    <div v-else-if="diagnosis && scan" class="panel local-report">
+      <div class="inline">
+        <ShieldCheck :size="17" class="good"/>
+        <h2 class="grow">{{ t('7 天候选 · 优先核对什么？','Seven-day review priorities') }}</h2>
+        <button class="link" @click="$emit('diagnosis')">{{ t('回到空间诊断','Space diagnosis') }}<ArrowRight/></button>
+      </div>
+      <p>{{t('预览时会在本机重新筛选闲置任务。模型只对通过初筛的分类排序。数据库、在用会话、图片和交付物不参与排序。','Preview checks idle tasks locally. Only screened categories are ranked. Databases, active chats, images and deliverables are excluded.')}}</p>
+      <p>{{t('候选占用只是上限。实际能节省多少，请在智能归档中试压。','Candidate size is an upper bound. Try compression in Smart archive to measure savings.')}}</p>
+    </div>
     <div v-else-if="archive && scan" class="panel local-report">
       <div class="inline">
         <ShieldCheck :size="17" class="good"/>
@@ -227,7 +237,7 @@ async function send() {
     <form @submit.prevent="review" class="panel form">
       <fieldset :disabled="!!pending">
         <div class="segments">
-          <button v-for="[value,title] in [['space', t('整理建议','Cleanup')],['archive', t('归档建议','Archive')],['growth', t('增长原因','Growth')],['schedule', t('计划建议','Schedule')],['checkup', t('助手体检','Agent checkup')]]" type="button" :key="value"
+          <button v-for="[value,title] in [['space', t('整理建议','Cleanup')],['diagnosis',t('7 天诊断','7-day review')],['archive', t('归档建议','Archive')],['growth', t('增长原因','Growth')],['schedule', t('计划建议','Schedule')],['checkup', t('助手体检','Agent checkup')]]" type="button" :key="value"
             :aria-pressed="focus === value" @click="focus = value">{{ title }}</button>
         </div>
         <p v-if="focus === 'space'">{{ !eligible ? t('没有可整理的文件。选择归档建议可查看本机压缩范围。', 'No eligible files. Choose Archive to review local compression options.') : t('模型只对候选工具排序。容量和整理范围由本机核对。','The model ranks tools only. Sizes and rules are verified locally.') }}</p>
@@ -249,6 +259,7 @@ async function send() {
           <p>{{ local ? t('请先启动本机兼容服务并加载模型。收工不会自动下载模型。','Start a compatible local service with an installed model first. No models are downloaded automatically.') : t('仅使用你信任的服务。请确认计费和数据保留规则。','Use a trusted provider. Check its billing and retention policy.') }}</p>
           <div class="inline bottom">
             <small v-if="checkup" class="grow">{{ t('只发送预览中的统计数字和固定提示。不含记忆正文、路径、服务名或地址。','Only the previewed counts and fixed prompt are shared. No memory text, paths, server names or addresses.') }}</small>
+            <small v-else-if="diagnosis" class="grow">{{ t('仅发送固定分类、容量、候选数和排序提示。正文、路径和任务编号都留在本机。','Only fixed labels, byte counts, candidate counts and the prompt are shared. No content, paths or task IDs.') }}</small>
             <small v-else-if="archive" class="grow">{{ t('仅发送固定提示、固定分类名和分类总字节数。文件名、路径和内容均留在本机。','Shares only a fixed prompt, category labels and aggregate bytes. Names, paths and contents stay local.') }}</small>
             <small v-else class="grow">{{ t('只发送工具名、容量和规则摘要，不含路径、文件内容、会话或任务名。','Shares tool names, sizes and policy totals. No paths, file contents, chats or task names.') }}</small>
             <button type="submit" :disabled="invalid">{{ t('预览数据','Preview data') }}</button>
@@ -279,7 +290,7 @@ async function send() {
         {{ lastAdvice.scanId !== scan?.id ? t('依据较早的扫描，数据已变化','Based on an earlier scan') : t('本次扫描 · 仅保留到退出应用', 'Current scan · Kept until you quit') }}</small>
       <p>{{ t('建议可能有误。模型无权移动文件、执行命令或修改偏好。','Verify model advice. It cannot move files, run commands or change settings.') }}</p>
       <div class="reply">{{ lastAdvice.text }}</div>
-      <button v-if="lastAdvice.focus === 'archive'" class="link" @click="$emit('archive')">{{ t('在智能归档中核对并试压','Review and try compression in Smart archive') }}<ArrowRight/></button>
+      <button v-if="['archive','diagnosis'].includes(lastAdvice.focus)" class="link" @click="$emit('archive')">{{ t('在智能归档中核对并试压','Review and try compression in Smart archive') }}<ArrowRight/></button>
       <button v-if="lastAdvice.focus === 'checkup'" class="link" @click="$emit('checkup')">{{ t('回到助手体检核对原始声明','Check declarations in Agent checkup') }}<ArrowRight/></button>
     </div>
   </div>

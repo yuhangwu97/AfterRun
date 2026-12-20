@@ -65,6 +65,11 @@ async fn state(app: AppHandle) -> Reply<Snapshot> {
 }
 
 #[tauri::command]
+async fn space_diagnosis() -> Reply<afterrun_core::diagnosis::Report> {
+    worker(|| locked(|e| afterrun_core::diagnosis::report(e))).await
+}
+
+#[tauri::command]
 async fn digest_report(action: String) -> Reply<afterrun_core::digest::Report> {
     worker(move || locked(|e| afterrun_core::digest::report(e, &action))).await
 }
@@ -485,6 +490,7 @@ fn main() {
             settings_draft,
             discard_settings_and_quit,
             digest_report,
+            space_diagnosis,
             archive_preview,
             archive_run,
             stop_archive,

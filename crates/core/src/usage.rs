@@ -12,6 +12,9 @@ pub struct Usage {
     pub older_bytes: u64,
     pub largest: u64,
     pub modified: i64,
+    // Optional on older scans. Each file contributes to exactly one part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<crate::diagnosis::Part>,
 }
 
 // A whole subtree can be skipped only if every file in it would belong
@@ -72,6 +75,7 @@ pub(crate) fn record(
     bytes: u64,
     modified: i64,
     at: i64,
+    flags: u32,
 ) {
     let kind = classify(group, root, path);
     let i = match group.usage.iter().position(|row| row.kind == kind) {
@@ -92,6 +96,9 @@ pub(crate) fn record(
     row.modified = row.modified.max(modified);
     if modified > 0 && modified <= at - 30 * 86_400 {
         row.older_bytes = row.older_bytes.saturating_add(bytes);
+    }
+    if matches!(group.tool.as_str(), "Antigravity" | "Codex") {
+        crate::diagnosis::record(row, root, path, bytes, modified, at, flags);
     }
 }
 

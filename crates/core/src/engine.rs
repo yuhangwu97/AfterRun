@@ -10,6 +10,8 @@ use std::{
 
 #[path = "archive.rs"]
 pub mod archive;
+#[path = "diagnosis.rs"]
+pub mod diagnosis;
 #[path = "usage_files.rs"]
 mod usage_files;
 pub use usage_files::UsageFiles;
@@ -153,6 +155,12 @@ impl Engine {
             );
         }
         let latest = self.store.latest()?.context("请先扫描 · Scan first")?;
+        if focus == "diagnosis" {
+            let cfg = self.settings()?;
+            let report = diagnosis::from_scan(&latest, &cfg, &self.home)?;
+            let plan = self.archive_preview(7, false)?;
+            return crate::advice::diagnose(&latest, &report, &plan, cfg.language == "zh");
+        }
         crate::advice::preview(&latest, &self.store.points()?, &self.settings()?, focus)
     }
     pub fn state(&self) -> Result<Snapshot> {

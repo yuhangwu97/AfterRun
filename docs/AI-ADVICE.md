@@ -12,6 +12,12 @@
 
 [查看 DeepSeek 发送前的预览](images/deepseek.png)
 
+## 7 天诊断 · Seven-day review
+
+在「空间诊断」中点「AI 排序预览」，或扫描后运行 `afterrun advice --focus diagnosis --model MODEL_ID`。每次预览和确认都在本机重新核对 7 天方案。模型看到固定分类、本机扫描的分类总占用、7 天未修改量、本批候选占用与文件数。没有路径、任务编号、对话正文或内容摘要。至少两类可比较才会发送。模型仅返回排序，试压、压缩和还原要分别确认。初筛仍可能包含不值得压缩的文件。
+
+Open **Space diagnosis → Preview AI ranking** or run `afterrun advice --focus diagnosis --model MODEL_ID` after a new scan. Preview and confirmation recheck the seven-day batch. Only fixed labels and instructions, category bytes, unchanged bytes, screened allocation and candidate counts are shared. No task IDs, file names, messages or digests are sent. Only complete permutations of two or more available categories are accepted. File actions require separate review.
+
 ## 归档建议 · Archive review
 
 扫描空间后，可从[智能归档](ARCHIVE.md#中文)点 **AI 排序**。模型只看到固定问题、分类名和分类总占用。它可以调整核对顺序，不能决定具体文件。模型输出缺项、重复或夹带解释时，收工会拒绝整份排序。核对实际压缩效果请在本机手动试压。
